@@ -19,14 +19,49 @@ function extractMetaImage(html: string, baseUrl: string): string | null {
   }
 }
 
+function extractJsonLdRecipes(html: string): string {
+  const matches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
+  const extracted: string[] = [];
+  for (const m of matches) {
+    const raw = m[1]?.trim();
+    if (!raw) continue;
+    if (raw.toLowerCase().includes("recipe")) {
+      extracted.push(raw.slice(0, 12000));
+    }
+  }
+  return extracted.length > 0 ? `DANE STRUKTURALNE JSON-LD:\n${extracted.join("\n")}\n\n` : "";
+}
+
 function stripHtmlToText(html: string): string {
-  return html
+  const jsonLd = extractJsonLdRecipes(html);
+  const cleanText = html
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<header[\s\S]*?<\/header>/gi, " ")
+    .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<aside[\s\S]*?<\/aside>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 14000);
+    .trim();
+
+  return `${jsonLd}${cleanText}`.slice(0, 25000);
+}
+
+function looksLikeRecipeText(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes("składnik") ||
+    lower.includes("przygotowanie") ||
+    lower.includes("wykonanie") ||
+    lower.includes("sposób przygotowania") ||
+    lower.includes("ingredients") ||
+    lower.includes("instructions") ||
+    lower.includes("\"@type\":\"recipe\"") ||
+    lower.includes("\"@type\": \"recipe\"")
+  );
 }
 
 /**
@@ -185,17 +220,21 @@ Deno.serve(async (req: Request) => {
       // 3. Jeśli nie mamy treści z Instagrama/Facebooka lub to zwykła strona WWW:
       if (!gotInstagramCaption && !gotFacebookPost) {
         try {
-          // Pobieramy przez czytnik Markdown Jina AI (omija blokady botów większości portali)
+          // Pobieramy przez czytnik Markdown Jina AI z usunięciem menu/stopek/reklam
           const jinaController = new AbortController();
-          const jinaTimer = setTimeout(() => jinaController.abort(), 10000);
+          const jinaTimer = setTimeout(() => jinaController.abort(), 12000);
           const jinaRes = await fetch(`https://r.jina.ai/${rawUrl}`, {
-            headers: { Accept: "text/plain" },
+            headers: {
+              Accept: "text/plain",
+              "X-Retain-Images": "none",
+              "X-Remove-Selector": "header, nav, footer, aside",
+            },
             signal: jinaController.signal,
           });
           clearTimeout(jinaTimer);
 
           if (jinaRes.ok) {
-            const jinaText = (await jinaRes.text()).slice(0, 15000);
+            const jinaText = (await jinaRes.text()).slice(0, 25000);
             if (isLoginWallOrAuthBlock(jinaText)) {
               hitLoginWall = true;
             } else if (jinaText && jinaText.length > 60) {
@@ -206,10 +245,10 @@ Deno.serve(async (req: Request) => {
           // Kontynuujemy ze standardowym fetchem HTML
         }
 
-        if (!isInstagram && !fetchedContent) {
+        if (!isInstagram && (!fetchedContent || !looksLikeRecipeText(fetchedContent))) {
           try {
             const pageController = new AbortController();
-            const pageTimer = setTimeout(() => pageController.abort(), 8000);
+            const pageTimer = setTimeout(() => pageController.abort(), 10000);
             const userAgent = isFacebook
               ? "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
               : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
@@ -235,7 +274,7 @@ Deno.serve(async (req: Request) => {
                 if (isLoginWallOrAuthBlock(stripped)) {
                   hitLoginWall = true;
                 } else if (stripped.length > 60) {
-                  fetchedContent += (fetchedContent ? "\n\n" : "") + stripped;
+                  fetchedContent = stripped + (fetchedContent ? `\n\n${fetchedContent}` : "");
                 }
               }
             }
