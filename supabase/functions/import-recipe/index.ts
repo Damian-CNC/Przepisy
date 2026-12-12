@@ -65,6 +65,32 @@ function looksLikeRecipeText(text: string): boolean {
 }
 
 /**
+ * Usuwa długie banery cookies na początku tekstu (np. DoradcaSmaku/Prymat),
+ * zachowując tytuł strony i właściwą część z przepisem.
+ */
+function trimCookieNoise(text: string): string {
+  if (!text) return "";
+  const lower = text.toLowerCase();
+  const hasCookieBanner =
+    lower.includes("korzystamy z plików cookies") ||
+    lower.includes("dbamy o twoją prywatność") ||
+    lower.includes("zarządzaj plikami cookie");
+
+  if (!hasCookieBanner) return text;
+
+  const titleMatch = text.match(/^Title:.*$/m);
+  const titleLine = titleMatch ? `${titleMatch[0]}\n\n` : "";
+
+  const recipeStartRegex = /(?:^|\n)##\s*składnik|\bskładniki\s*:|\bingredients\s*:/i;
+  const match = recipeStartRegex.exec(text);
+  if (match && match.index > 300) {
+    const startIdx = Math.max(0, match.index - 200);
+    return `${titleLine}${text.slice(startIdx)}`.slice(0, 25000);
+  }
+  return text;
+}
+
+/**
  * Wykrywa ściany logowania, blokady botów i strony przekierowań społecznościowych,
  * które nie zawierają przepisu, a powodowałyby halucynacje modelu AI.
  */
@@ -219,22 +245,37 @@ Deno.serve(async (req: Request) => {
 
       // 3. Jeśli nie mamy treści z Instagrama/Facebooka lub to zwykła strona WWW:
       if (!gotInstagramCaption && !gotFacebookPost) {
-        try {
-          // Pobieramy przez czytnik Markdown Jina AI z usunięciem menu/stopek/reklam
+        const fetchViaJina = async (useSelectors: boolean): Promise<Response> => {
           const jinaController = new AbortController();
           const jinaTimer = setTimeout(() => jinaController.abort(), 12000);
-          const jinaRes = await fetch(`https://r.jina.ai/${rawUrl}`, {
-            headers: {
-              Accept: "text/plain",
-              "X-Retain-Images": "none",
-              "X-Remove-Selector": "header, nav, footer, aside",
-            },
-            signal: jinaController.signal,
-          });
-          clearTimeout(jinaTimer);
+          try {
+            return await fetch(`https://r.jina.ai/${rawUrl}`, {
+              headers: {
+                Accept: "text/plain",
+                ...(useSelectors
+                  ? {
+                      "X-Retain-Images": "none",
+                      "X-Remove-Selector": "header, nav, footer, aside",
+                    }
+                  : {}),
+              },
+              signal: jinaController.signal,
+            });
+          } finally {
+            clearTimeout(jinaTimer);
+          }
+        };
+
+        try {
+          let jinaRes = await fetchViaJina(true);
+          if (jinaRes.status === 429 || jinaRes.status >= 500) {
+            await new Promise((r) => setTimeout(r, 800));
+            jinaRes = await fetchViaJina(false);
+          }
 
           if (jinaRes.ok) {
-            const jinaText = (await jinaRes.text()).slice(0, 25000);
+            const rawJina = (await jinaRes.text()).slice(0, 35000);
+            const jinaText = trimCookieNoise(rawJina).slice(0, 25000);
             if (isLoginWallOrAuthBlock(jinaText)) {
               hitLoginWall = true;
             } else if (jinaText && jinaText.length > 60) {
@@ -256,6 +297,7 @@ Deno.serve(async (req: Request) => {
             const pageRes = await fetch(rawUrl, {
               headers: {
                 "User-Agent": userAgent,
+                Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "pl-PL,pl;q=0.9,en;q=0.8",
               },
               signal: pageController.signal,
@@ -270,7 +312,7 @@ Deno.serve(async (req: Request) => {
                 if (!extractedImageUrl) {
                   extractedImageUrl = extractMetaImage(html, rawUrl);
                 }
-                const stripped = stripHtmlToText(html);
+                const stripped = trimCookieNoise(stripHtmlToText(html));
                 if (isLoginWallOrAuthBlock(stripped)) {
                   hitLoginWall = true;
                 } else if (stripped.length > 60) {
@@ -286,15 +328,22 @@ Deno.serve(async (req: Request) => {
     }
 
     // Sprawdzamy czy mamy jakąkolwiek realną treść (tekst lub zdjęcie).
-    // Sam adres URL bez pobranej zawartości nie wystarcza — model AI nie ma przeglądarki
-    // i bez treści zacząłby zgadywać / wymyślać losowy przepis!
     const hasActualContent = Boolean(
       (fetchedContent && fetchedContent.trim().length > 30) ||
       (rawText && rawText.trim().length > 10) ||
       (inlineImages && inlineImages.length > 0)
     );
 
-    if (!hasActualContent) {
+    const canUseSearchFallback = Boolean(
+      !hasActualContent &&
+      rawUrl &&
+      !isFacebook &&
+      !rawUrl.toLowerCase().includes("instagram.com") &&
+      !rawUrl.toLowerCase().includes("instagr.am") &&
+      !hitLoginWall
+    );
+
+    if (!hasActualContent && !canUseSearchFallback) {
       if (isFacebook || hitLoginWall) {
         return new Response(
           JSON.stringify({
@@ -333,7 +382,11 @@ Deno.serve(async (req: Request) => {
       .filter(Boolean)
       .join("\n\n");
 
-    const userPrompt = `Wyodrębnij i uporządkuj przepis kulinarny z poniższego źródła (link, post z mediów społecznościowych, tekst lub zdjęcie). Przetłumacz na język polski jeśli źródło jest w innym języku.
+    const userPrompt = canUseSearchFallback
+      ? `Wyszukaj w Google dokładny przepis kulinarny z podanego adresu URL i uporządkuj go po polsku: ${rawUrl}
+
+Jeśli w wynikach wyszukiwania Google nie możesz znaleźć dokładnych składników i przygotowania dla tego konkretnego przepisu, w polu "title" wpisz dokładnie "BRAK_PRZEPISU", a w "description" podaj powód.`
+      : `Wyodrębnij i uporządkuj przepis kulinarny z poniższego źródła (link, post z mediów społecznościowych, tekst lub zdjęcie). Przetłumacz na język polski jeśli źródło jest w innym języku.
 
 KRYTYCZNE ZABEZPIECZENIE ANTY-HALUCYNACYJNE:
 Sprawdź, czy dostarczone źródło rzeczywiście zawiera przepis kulinarny (listę składników potrawy lub instrukcję przygotowania).
@@ -349,6 +402,7 @@ ${combinedSource}
     const recipe = await generateStructuredRecipe(config, {
       userPrompt,
       inlineImages,
+      useGoogleSearch: canUseSearchFallback,
       parentSignal: req.signal,
     });
 

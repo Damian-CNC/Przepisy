@@ -42,6 +42,7 @@ export interface GenerateRecipeOptions {
   userPrompt: string;
   systemInstruction?: string;
   inlineImages?: Array<{ mimeType: string; dataBase64: string }>;
+  useGoogleSearch?: boolean;
   parentSignal?: AbortSignal;
   fetchFn?: typeof fetch;
   randomFn?: () => number;
@@ -303,6 +304,7 @@ export async function generateStructuredRecipe(
               parts: [{ text: options.systemInstruction ?? RECIPE_SYSTEM_INSTRUCTION }],
             },
             contents: [{ role: "user", parts }],
+            ...(options.useGoogleSearch ? { tools: [{ google_search: {} }] } : {}),
             generationConfig,
           }),
           signal: attemptController.signal,
