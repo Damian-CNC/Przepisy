@@ -53,41 +53,63 @@ function stripHtmlToText(html: string): string {
 function looksLikeRecipeText(text: string): boolean {
   const lower = text.toLowerCase();
   return (
-    lower.includes("składnik") ||
     lower.includes("przygotowanie") ||
     lower.includes("wykonanie") ||
     lower.includes("sposób przygotowania") ||
-    lower.includes("ingredients") ||
     lower.includes("instructions") ||
     lower.includes("\"@type\":\"recipe\"") ||
-    lower.includes("\"@type\": \"recipe\"")
+    lower.includes("\"@type\": \"recipe\"") ||
+    /(?:^|\n)#{1,4}\s*składnik|\bskładniki\s*:|\bingredients\s*:/i.test(text)
   );
 }
 
 /**
- * Usuwa długie banery cookies na początku tekstu (np. DoradcaSmaku/Prymat),
- * zachowując tytuł strony i właściwą część z przepisem.
+ * Usuwa szum nawigacyjny (listy linków menu) oraz długie banery cookies,
+ * wydobywając właściwy przepis nawet z bardzo rozbudowanych stron kulinarnych.
  */
-function trimCookieNoise(text: string): string {
-  if (!text) return "";
-  const lower = text.toLowerCase();
-  const hasCookieBanner =
-    lower.includes("korzystamy z plików cookies") ||
-    lower.includes("dbamy o twoją prywatność") ||
-    lower.includes("zarządzaj plikami cookie");
-
-  if (!hasCookieBanner) return text;
-
-  const titleMatch = text.match(/^Title:.*$/m);
+function cleanRecipeMarkdown(raw: string): string {
+  if (!raw) return "";
+  const titleMatch = raw.match(/^Title:.*$/m);
   const titleLine = titleMatch ? `${titleMatch[0]}\n\n` : "";
 
-  const recipeStartRegex = /(?:^|\n)##\s*składnik|\bskładniki\s*:|\bingredients\s*:/i;
-  const match = recipeStartRegex.exec(text);
-  if (match && match.index > 300) {
-    const startIdx = Math.max(0, match.index - 200);
-    return `${titleLine}${text.slice(startIdx)}`.slice(0, 25000);
+  const lines = raw.split("\n").filter((line) => {
+    const t = line.trim();
+    if (!t) return true;
+    if (/^[-*•]\s*\[[^\]]+\]\([^)]+\)\s*$/.test(t)) return false;
+    if (/^\[[^\]]+\]\([^)]+\)\s*$/.test(t) && t.length < 120) return false;
+    return true;
+  });
+
+  let cleaned = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+
+  const lower = cleaned.toLowerCase();
+  if (
+    lower.includes("korzystamy z plików cookies") ||
+    lower.includes("dbamy o twoją prywatność") ||
+    lower.includes("zarządzaj plikami cookie") ||
+    lower.includes("wykorzystuje pliki cookie")
+  ) {
+    const m = /(?:^|\n)#{1,4}\s*składnik|\bskładniki\s*:|\bingredients\s*:/i.exec(cleaned);
+    if (m && m.index > 300) {
+      cleaned = `${titleLine}${cleaned.slice(Math.max(0, m.index - 400))}`;
+    }
   }
-  return text;
+
+  if (cleaned.length > 25000) {
+    const lowerCleaned = cleaned.toLowerCase();
+    const anchorIdx = Math.max(
+      lowerCleaned.lastIndexOf("przygotowanie"),
+      lowerCleaned.lastIndexOf("sposób przygotowania"),
+      lowerCleaned.lastIndexOf("instructions"),
+    );
+    if (anchorIdx > 4000) {
+      cleaned = `${titleLine}${cleaned.slice(Math.max(0, anchorIdx - 4000), anchorIdx + 15000)}`;
+    } else {
+      cleaned = cleaned.slice(0, 25000);
+    }
+  }
+
+  return cleaned.slice(0, 25000);
 }
 
 /**
@@ -274,8 +296,8 @@ Deno.serve(async (req: Request) => {
           }
 
           if (jinaRes.ok) {
-            const rawJina = (await jinaRes.text()).slice(0, 35000);
-            const jinaText = trimCookieNoise(rawJina).slice(0, 25000);
+            const rawJina = (await jinaRes.text()).slice(0, 250000);
+            const jinaText = cleanRecipeMarkdown(rawJina);
             if (isLoginWallOrAuthBlock(jinaText)) {
               hitLoginWall = true;
             } else if (jinaText && jinaText.length > 60) {
@@ -312,7 +334,7 @@ Deno.serve(async (req: Request) => {
                 if (!extractedImageUrl) {
                   extractedImageUrl = extractMetaImage(html, rawUrl);
                 }
-                const stripped = trimCookieNoise(stripHtmlToText(html));
+                const stripped = cleanRecipeMarkdown(stripHtmlToText(html));
                 if (isLoginWallOrAuthBlock(stripped)) {
                   hitLoginWall = true;
                 } else if (stripped.length > 60) {
