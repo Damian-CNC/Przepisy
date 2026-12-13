@@ -18,9 +18,13 @@ import type { AlcoholTypeId, TinctureFruitId } from './tincturePresets'
 import { TINCTURE_ALCOHOL_TYPES, TINCTURE_PRESETS } from './tincturePresets'
 import { calculateTinctureRecipe } from './tinctureMath'
 import {
+  DEFAULT_WATER_PROFILES,
   loadTinctureSugarProfiles,
+  loadTinctureWaterProfiles,
   saveTinctureSugarProfiles,
+  saveTinctureWaterProfiles,
   type TinctureSugarProfiles,
+  type TinctureWaterProfiles,
 } from './tinctureStorage'
 import { TinctureSettingsModal } from './TinctureSettingsModal'
 
@@ -49,9 +53,12 @@ export function TinctureCalculatorView({
   // Przepisy powiązane z nalewkami
   const tinctureRecipes = useMemo(() => recipes.filter(isTinctureRecipe), [recipes])
 
-  // Profile cukru załadowane z pamięci telefonu
+  // Profile cukru i wody (intensywności smaku) załadowane z pamięci telefonu
   const [sugarProfiles, setSugarProfiles] = useState<TinctureSugarProfiles>(() =>
     loadTinctureSugarProfiles(),
+  )
+  const [waterProfiles, setWaterProfiles] = useState<TinctureWaterProfiles>(() =>
+    loadTinctureWaterProfiles(),
   )
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false)
 
@@ -65,8 +72,9 @@ export function TinctureCalculatorView({
   const [isSaving, setIsSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
 
-  // Pobranie aktualnego cukru dla wybranego owocu z profili
+  // Pobranie aktualnego cukru i wody (intensywności) dla wybranego owocu z profili
   const currentSugarPerKg = sugarProfiles[selectedFruit] ?? preset.defaultSugarGramsPerKg
+  const currentWaterPerKg = waterProfiles[selectedFruit] ?? DEFAULT_WATER_PROFILES[selectedFruit]
 
   // Zmiana wybranego owocu
   const handleSelectFruit = (id: TinctureFruitId) => {
@@ -85,9 +93,18 @@ export function TinctureCalculatorView({
       alcoholType,
       customAbv,
       sugarGramsPerKg: currentSugarPerKg,
+      waterMlPerKg: currentWaterPerKg,
       fruitJuiceYieldLitersPerKg: preset.defaultJuiceYieldLitersPerKg,
     })
-  }, [fruitKg, targetAbv, alcoholType, customAbv, currentSugarPerKg, preset.defaultJuiceYieldLitersPerKg])
+  }, [
+    fruitKg,
+    targetAbv,
+    alcoholType,
+    customAbv,
+    currentSugarPerKg,
+    currentWaterPerKg,
+    preset.defaultJuiceYieldLitersPerKg,
+  ])
 
   // Zapis przepisu do bazy Supabase
   const handleSaveToRecipes = async () => {
@@ -465,18 +482,20 @@ export function TinctureCalculatorView({
                 </div>
               </div>
 
-              {/* Informacja o cukrze z ustawień */}
-              <div className="pt-2 border-t border-stone-200/60 dark:border-white/10 flex items-center justify-between text-xs">
-                <div>
-                  <span className="text-stone-500">Cukier w profilu:</span>
-                  <p className="font-bold text-stone-800 dark:text-stone-200">
-                    {currentSugarPerKg} g / kg
+              {/* Informacja o cukrze i intensywności (wodzie) z ustawień */}
+              <div className="pt-2 border-t border-stone-200/60 dark:border-white/10 flex items-center justify-between text-xs gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-stone-600 dark:text-stone-300">
+                    Cukier: <strong className="text-stone-900 dark:text-stone-100">{currentSugarPerKg} g/kg</strong>
+                  </p>
+                  <p className="text-stone-600 dark:text-stone-300">
+                    Woda: <strong className="text-stone-900 dark:text-stone-100">{currentWaterPerKg} ml/kg</strong>
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsSettingsModalOpen(true)}
-                  className="text-rose-700 dark:text-rose-300 text-xs font-semibold hover:underline cursor-pointer"
+                  className="text-rose-700 dark:text-rose-300 text-xs font-semibold hover:underline cursor-pointer shrink-0"
                 >
                   Zmień &rarr;
                 </button>
@@ -602,14 +621,17 @@ export function TinctureCalculatorView({
             </div>
           </GlassCard>
 
-          {/* Modal ustawień profili cukru */}
+          {/* Modal ustawień smaku nalewek (cukier i woda) */}
           <TinctureSettingsModal
             isOpen={isSettingsModalOpen}
             onClose={() => setIsSettingsModalOpen(false)}
             currentProfiles={sugarProfiles}
-            onUpdateProfiles={(updated) => {
-              setSugarProfiles(updated)
-              saveTinctureSugarProfiles(updated)
+            currentWaterProfiles={waterProfiles}
+            onUpdateProfiles={(updatedSugar, updatedWater) => {
+              setSugarProfiles(updatedSugar)
+              setWaterProfiles(updatedWater)
+              saveTinctureSugarProfiles(updatedSugar)
+              saveTinctureWaterProfiles(updatedWater)
             }}
           />
         </>
