@@ -8,7 +8,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const APIFY_TIMEOUT_MS = 8000;
+const APIFY_TIMEOUT_MS = 25000;
 const JINA_TIMEOUT_MS = 7000;
 const DIRECT_FETCH_TIMEOUT_MS = 6000;
 const IMAGE_RESOLVE_TIMEOUT_MS = 3000;
@@ -306,6 +306,7 @@ Deno.serve(async (req: Request) => {
 
       // 1. Szybka ścieżka dla Instagrama i Facebooka przez Apify (bez uruchamiania Jina/HTML)
       if (isInstagram || isFacebook) {
+        let apifyTimedOut = false;
         if (apifyToken) {
           const apifyStart = Date.now();
           try {
@@ -365,6 +366,9 @@ Deno.serve(async (req: Request) => {
               }
             }
           } catch (err) {
+            if (err instanceof DOMException && err.name === "TimeoutError") {
+              apifyTimedOut = true;
+            }
             console.warn(
               "[recipe-import] Apify fetch error:",
               err instanceof Error ? err.message : "unknown",
@@ -374,11 +378,41 @@ Deno.serve(async (req: Request) => {
           }
         }
 
-        // Dla Instagrama i Facebooka nie uruchamiamy Jina ani bezpośredniego fetch HTML.
-        // Jeśli Apify nie zwróciło treści ani użytkownik nie wkleił tekstu/zdjęcia, zwracamy błąd od razu.
         const hasUserProvidedFallback = Boolean(
           (rawText && rawText.length > 10) || (inlineImages && inlineImages.length > 0),
         );
+
+        // Awaryjny fallback do Jina tylko jeśli Apify zawiodło/przekroczyło czas i nie wykryto login walla
+        if (!fetchedContent && !hasUserProvidedFallback && !hitLoginWall && apifyToken) {
+          const jinaStart = Date.now();
+          try {
+            const jinaRes = await withTimeout(
+              (signal) =>
+                fetch(`https://r.jina.ai/${rawUrl}`, {
+                  headers: { Accept: "text/plain" },
+                  signal,
+                }),
+              JINA_TIMEOUT_MS,
+              "jina_social_fallback",
+            );
+            if (jinaRes.ok) {
+              const rawJina = (await jinaRes.text()).slice(0, 100000);
+              if (isLoginWallOrAuthBlock(rawJina)) {
+                hitLoginWall = true;
+              } else {
+                const cleaned = cleanRecipeMarkdown(rawJina);
+                if (cleaned.length > 80) {
+                  fetchedContent = `TREŚĆ ZE STRONY:\n${cleaned}`;
+                }
+              }
+            }
+          } catch {
+            // Ignoruj błąd awaryjnego fallbacku
+          } finally {
+            logStageTiming("jina_social_fallback", jinaStart);
+          }
+        }
+
         if (!fetchedContent && !hasUserProvidedFallback) {
           if (isInstagram && !apifyToken) {
             return new Response(
@@ -388,6 +422,17 @@ Deno.serve(async (req: Request) => {
                   "Aby zaimportować przepis z Instagrama bez integracji Apify, skopiuj opis posta i wklej go poniżej lub wgraj zrzut ekranu w zakładce „Ze zdjęcia”.",
               }),
               { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+            );
+          }
+
+          if (apifyTimedOut && !hitLoginWall) {
+            return new Response(
+              JSON.stringify({
+                code: "TIMEOUT",
+                error:
+                  `Odczyt posta z ${isFacebook ? "Facebooka" : "Instagrama"} trwał zbyt długo. Spróbuj ponownie lub wklej opis posta poniżej.`,
+              }),
+              { status: 504, headers: { ...corsHeaders, "Content-Type": "application/json" } },
             );
           }
 
