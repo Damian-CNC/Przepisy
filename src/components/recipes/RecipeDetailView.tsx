@@ -381,13 +381,33 @@ export function RecipeDetailView({
                 {recipe.category}
               </span>
             )}
-            <GlassPill
-              variant="tag"
-              size="sm"
-              leftIcon={<SourceIcon className="size-3.5 text-amber-700 dark:text-amber-300" aria-hidden="true" />}
-            >
-              {sourceLabel}
-            </GlassPill>
+            {safeSourceUrl ? (
+              <a
+                href={safeSourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Otwórz źródło przepisu"
+                className="inline-flex rounded-full transition-transform hover:scale-[1.03] active:scale-95"
+              >
+                <GlassPill
+                  variant="tag"
+                  size="sm"
+                  className="cursor-pointer hover:border-amber-500/45"
+                  leftIcon={<SourceIcon className="size-3.5 text-amber-700 dark:text-amber-300" aria-hidden="true" />}
+                  rightIcon={<ExternalLink className="size-3 text-amber-700/80 dark:text-amber-300/80" aria-hidden="true" />}
+                >
+                  {sourceLabel}
+                </GlassPill>
+              </a>
+            ) : (
+              <GlassPill
+                variant="tag"
+                size="sm"
+                leftIcon={<SourceIcon className="size-3.5 text-amber-700 dark:text-amber-300" aria-hidden="true" />}
+              >
+                {sourceLabel}
+              </GlassPill>
+            )}
             {totalMinutes > 0 && (
               <GlassPill
                 variant="tag"

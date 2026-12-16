@@ -48,6 +48,8 @@ export interface GenerateRecipeOptions {
   randomFn?: () => number;
   sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
   operationId?: string;
+  attemptTimeoutMs?: number;
+  retryOnTimeout?: boolean;
 }
 
 const MIN_ATTEMPT_BUDGET_MS = 2500;
@@ -254,9 +256,11 @@ export async function generateStructuredRecipe(
       }
 
       const maxAttemptLimitMs =
-        config.attemptTimeoutMs > 0
-          ? Math.min(config.attemptTimeoutMs, 20000)
-          : 20000;
+        options.attemptTimeoutMs && options.attemptTimeoutMs > 0
+          ? options.attemptTimeoutMs
+          : config.attemptTimeoutMs > 0
+            ? Math.min(config.attemptTimeoutMs, 20000)
+            : 20000;
       const attemptTimeoutMs = Math.min(maxAttemptLimitMs, remainingBudgetMs);
       const attemptController = new AbortController();
       let timedOutThisAttempt = false;
@@ -460,10 +464,10 @@ export async function generateStructuredRecipe(
           throw normalizedErr;
         }
 
-        // Model niedostępny/wycofany lub TIMEOUT -> nie ponawiaj na tym samym modelu
+        // Model niedostępny/wycofany lub TIMEOUT (o ile nie włączono retryOnTimeout) -> nie ponawiaj na tym samym modelu
         if (
           normalizedErr.category === "MODEL_NOT_FOUND" ||
-          normalizedErr.category === "TIMEOUT"
+          (normalizedErr.category === "TIMEOUT" && !options.retryOnTimeout)
         ) {
           break;
         }

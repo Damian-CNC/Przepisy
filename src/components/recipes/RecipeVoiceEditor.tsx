@@ -19,6 +19,7 @@ import {
 } from '../../lib/recipesApi'
 import type { RecipeRow, RecipeUpdate } from '../../lib/supabase'
 import { GlassButton, GlassCard, GlassModal, GlassPill, cn } from '../ui'
+import { ChefHatLoader } from '../ui/ChefHatLoader'
 
 export interface RecipeVoiceEditorProps {
   recipe: RecipeRow
@@ -330,12 +331,7 @@ export function RecipeVoiceEditor({
                   aria-live="polite"
                   className="flex flex-col items-center gap-4 py-5 text-center"
                 >
-                  <div className="inline-flex size-16 items-center justify-center rounded-3xl border border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                    <Sparkles
-                      className="size-8 animate-pulse motion-reduce:animate-none"
-                      aria-hidden="true"
-                    />
-                  </div>
+                  <ChefHatLoader />
                   <div className="space-y-1">
                     <p className="text-base font-semibold text-stone-900 dark:text-stone-50">
                       Asystent AI wprowadza zmiany w przepisie...

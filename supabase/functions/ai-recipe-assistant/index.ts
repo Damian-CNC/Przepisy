@@ -314,6 +314,7 @@ Deno.serve(async (req: Request) => {
         recipe = await generateStructuredRecipe(config, {
           userPrompt,
           parentSignal: req.signal,
+          ...(mode === "edit" ? { attemptTimeoutMs: 25000, retryOnTimeout: true } : {}),
         });
       } finally {
         console.info("[recipe-generate]", {
