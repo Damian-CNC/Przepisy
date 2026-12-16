@@ -104,6 +104,29 @@ async function writeCachedImport(urlKey: string, recipePayload: Record<string, u
   }
 }
 
+function extractInstagramOgMeta(html: string, baseUrl: string): { text: string; imageUrl: string | null } {
+  const ogDesc =
+    html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i)?.[1] ||
+    html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i)?.[1] ||
+    "";
+
+  const decodeHtmlEntities = (value: string) =>
+    value
+      .replace(/&quot;/g, '"')
+      .replace(/&#x27;|&#39;/g, "'")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+      .trim();
+
+  const decoded = decodeHtmlEntities(ogDesc);
+  const imageUrl = extractMetaImage(html, baseUrl);
+  return { text: decoded, imageUrl };
+}
+
 function extractMetaImage(html: string, baseUrl: string): string | null {
   const ogMatch =
     html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
@@ -334,10 +357,20 @@ Deno.serve(async (req: Request) => {
 
             if (apifyRes.ok) {
               const items = (await apifyRes.json()) as Array<Record<string, unknown>>;
-              if (Array.isArray(items) && items.length > 0) {
-                const firstItem = items[0];
+              const firstItem = Array.isArray(items) && items.length > 0 ? items[0] : null;
+              console.info("[recipe-import]", {
+                stage: "apify_result",
+                status: apifyRes.status,
+                itemCount: Array.isArray(items) ? items.length : 0,
+                hasError: Boolean(firstItem && "error" in firstItem),
+              });
+              if (firstItem) {
                 const postText = isInstagram
-                  ? (typeof firstItem.caption === "string" ? firstItem.caption.trim() : "")
+                  ? (typeof firstItem.caption === "string" && firstItem.caption.trim()) ||
+                    (typeof firstItem.text === "string" && firstItem.text.trim()) ||
+                    (typeof firstItem.description === "string" && firstItem.description.trim()) ||
+                    (typeof firstItem.alt === "string" && firstItem.alt.trim()) ||
+                    ""
                   : (typeof firstItem.text === "string" && firstItem.text.trim()) ||
                     (typeof firstItem.postText === "string" && firstItem.postText.trim()) ||
                     (typeof firstItem.caption === "string" && firstItem.caption.trim()) ||
@@ -364,6 +397,11 @@ Deno.serve(async (req: Request) => {
                   extractedImageUrl = candidateImg;
                 }
               }
+            } else {
+              console.warn("[recipe-import]", {
+                stage: "apify_http_error",
+                status: apifyRes.status,
+              });
             }
           } catch (err) {
             if (err instanceof DOMException && err.name === "TimeoutError") {
@@ -382,34 +420,73 @@ Deno.serve(async (req: Request) => {
           (rawText && rawText.length > 10) || (inlineImages && inlineImages.length > 0),
         );
 
-        // Awaryjny fallback do Jina tylko jeśli Apify zawiodło/przekroczyło czas i nie wykryto login walla
-        if (!fetchedContent && !hasUserProvidedFallback && !hitLoginWall && apifyToken) {
-          const jinaStart = Date.now();
-          try {
-            const jinaRes = await withTimeout(
-              (signal) =>
-                fetch(`https://r.jina.ai/${rawUrl}`, {
-                  headers: { Accept: "text/plain" },
-                  signal,
-                }),
-              JINA_TIMEOUT_MS,
-              "jina_social_fallback",
-            );
-            if (jinaRes.ok) {
-              const rawJina = (await jinaRes.text()).slice(0, 100000);
-              if (isLoginWallOrAuthBlock(rawJina)) {
-                hitLoginWall = true;
-              } else {
-                const cleaned = cleanRecipeMarkdown(rawJina);
-                if (cleaned.length > 80) {
-                  fetchedContent = `TREŚĆ ZE STRONY:\n${cleaned}`;
+        // Awaryjny fallback (bezpośrednie meta og:description dla IG / Jina) jeśli Apify nie zwróciło treści
+        if (!fetchedContent && !hasUserProvidedFallback && !hitLoginWall) {
+          if (isInstagram) {
+            const igMetaStart = Date.now();
+            try {
+              const igRes = await withTimeout(
+                (signal) =>
+                  fetch(rawUrl, {
+                    headers: {
+                      "User-Agent":
+                        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+                      "Accept-Language": "pl-PL,pl;q=0.9,en;q=0.8",
+                    },
+                    signal,
+                  }),
+                DIRECT_FETCH_TIMEOUT_MS,
+                "ig_meta_fallback",
+              );
+              if (igRes.ok) {
+                const html = (await igRes.text()).slice(0, 200000);
+                const meta = extractInstagramOgMeta(html, rawUrl);
+                if (meta.imageUrl && !extractedImageUrl) {
+                  extractedImageUrl = meta.imageUrl;
+                }
+                if (
+                  meta.text &&
+                  meta.text.length > 40 &&
+                  !isLoginWallOrAuthBlock(meta.text)
+                ) {
+                  fetchedContent = `OPIS POSTA INSTAGRAM:\n${meta.text}`;
                 }
               }
+            } catch {
+              // Ignoruj błąd awaryjnego odczytu meta IG
+            } finally {
+              logStageTiming("ig_meta_fallback", igMetaStart);
             }
-          } catch {
-            // Ignoruj błąd awaryjnego fallbacku
-          } finally {
-            logStageTiming("jina_social_fallback", jinaStart);
+          }
+
+          if (!fetchedContent && apifyToken) {
+            const jinaStart = Date.now();
+            try {
+              const jinaRes = await withTimeout(
+                (signal) =>
+                  fetch(`https://r.jina.ai/${rawUrl}`, {
+                    headers: { Accept: "text/plain" },
+                    signal,
+                  }),
+                JINA_TIMEOUT_MS,
+                "jina_social_fallback",
+              );
+              if (jinaRes.ok) {
+                const rawJina = (await jinaRes.text()).slice(0, 100000);
+                if (isLoginWallOrAuthBlock(rawJina)) {
+                  hitLoginWall = true;
+                } else {
+                  const cleaned = cleanRecipeMarkdown(rawJina);
+                  if (cleaned.length > 80) {
+                    fetchedContent = `TREŚĆ ZE STRONY:\n${cleaned}`;
+                  }
+                }
+              }
+            } catch {
+              // Ignoruj błąd awaryjnego fallbacku
+            } finally {
+              logStageTiming("jina_social_fallback", jinaStart);
+            }
           }
         }
 
