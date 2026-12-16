@@ -4,7 +4,6 @@ import {
   AlertCircle,
   ChefHat,
   Heart,
-  Link2,
   Plus,
   RefreshCw,
   Search,
@@ -38,9 +37,7 @@ import {
   subscribeToPendingShares,
 } from './lib/pendingShares'
 import {
-  checkClipboardForRecipeUrl,
   consumePendingSharePayload,
-  dismissClipboardUrl,
   parseShareTargetFromLocation,
   parseShareTargetParams,
   peekPendingSharePayload,
@@ -199,6 +196,8 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavigationTab>('recipes')
   const [hasVisitedPizza, setHasVisitedPizza] = useState(false)
   const [hasVisitedTinctures, setHasVisitedTinctures] = useState(false)
+  const [pizzaSubView, setPizzaSubView] = useState<'calculator' | 'recipes'>('calculator')
+  const [tinctureSubView, setTinctureSubView] = useState<'calculator' | 'recipes'>('calculator')
 
   // Prefetch głównych podwidoków w czasie bezczynności przeglądarki
   useEffect(() => {
@@ -216,7 +215,6 @@ export function App() {
   const [isManualRefreshing, setIsManualRefreshing] = useState(false)
   const [cookingSession, setCookingSession] = useState<CookingSessionState | null>(null)
   const [activeShareImport, setActiveShareImport] = useState<ActiveShareImportState | null>(null)
-  const [detectedClipboardUrl, setDetectedClipboardUrl] = useState<string | null>(null)
   const [pendingShareNotice, setPendingShareNotice] = useState<SharedImportPayload | null>(() => {
     if (typeof window === 'undefined') return null
     const fromUrl = parseShareTargetFromLocation() ?? parseShareTargetParams(window.location.search)
@@ -260,14 +258,6 @@ export function App() {
           })
           setIsImportModalOpen(true)
           return
-        }
-      }
-
-      // 3. Jeśli brak w kolejce, sprawdź schowek jako rezerwowe rozwiązanie
-      if (user && !isAuthLoading && !isImportModalOpen && document.visibilityState === 'visible') {
-        const clipboardUrl = await checkClipboardForRecipeUrl()
-        if (clipboardUrl) {
-          setDetectedClipboardUrl(clipboardUrl)
         }
       }
     }
@@ -536,62 +526,6 @@ export function App() {
           </Suspense>
         ) : (
           <>
-            {/* Pływający baner wykrytego linku ze schowka (dla Skrótów iOS / Chrome) */}
-            {detectedClipboardUrl && !isImportModalOpen && (
-              <aside
-                aria-label="Wykryto link ze schowka"
-                className="fixed top-4 inset-x-4 z-50 mx-auto max-w-lg"
-              >
-                <GlassCard variant="elevated" padding="sm" className="border-amber-500/50 shadow-2xl backdrop-blur-2xl">
-                  <div className="flex items-center justify-between gap-3 p-1">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-amber-500 to-rose-500 text-white shadow-sm">
-                        <Link2 className="size-4.5" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-stone-900 dark:text-stone-50 truncate">
-                          Wykryto link z Instagrama w schowku!
-                        </p>
-                        <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
-                          {detectedClipboardUrl}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <GlassButton
-                        size="sm"
-                        variant="primary"
-                        onClick={() => {
-                          const urlToAdd = detectedClipboardUrl
-                          dismissClipboardUrl(urlToAdd)
-                          setDetectedClipboardUrl(null)
-                          setActiveShareImport({
-                            url: urlToAdd,
-                            rawText: '',
-                            autoAnalyze: true,
-                          })
-                          setIsImportModalOpen(true)
-                        }}
-                      >
-                        Dodaj przepis
-                      </GlassButton>
-                      <button
-                        type="button"
-                        aria-label="Zamknij powiadomienie"
-                        onClick={() => {
-                          dismissClipboardUrl(detectedClipboardUrl)
-                          setDetectedClipboardUrl(null)
-                        }}
-                        className="rounded-lg p-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition-colors cursor-pointer"
-                      >
-                        <X className="size-4" />
-                      </button>
-                    </div>
-                  </div>
-                </GlassCard>
-              </aside>
-            )}
-
             {cookingSession && activeCookingRecipe ? (
               <Suspense
                 fallback={
@@ -661,6 +595,8 @@ export function App() {
                     >
                       <PizzaCalculatorView
                         recipes={recipes}
+                        subView={pizzaSubView}
+                        onSubViewChange={setPizzaSubView}
                         onSelectRecipe={handleSelectRecipe}
                         onToggleFavorite={toggleFavorite}
                         onSaveRecipe={async (payload) => {
@@ -693,6 +629,8 @@ export function App() {
                     >
                       <TinctureCalculatorView
                         recipes={recipes}
+                        subView={tinctureSubView}
+                        onSubViewChange={setTinctureSubView}
                         onSelectRecipe={handleSelectRecipe}
                         onToggleFavorite={toggleFavorite}
                         onSaveRecipe={async (payload) => {
@@ -716,27 +654,6 @@ export function App() {
                 <header className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] sm:gap-5 sm:px-6">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <div className="mb-1.5 flex items-center gap-2">
-                        <GlassPill
-                          variant="tag"
-                          size="sm"
-                          leftIcon={
-                            <ChefHat
-                              className="size-3.5 text-amber-700 dark:text-amber-400"
-                              aria-hidden="true"
-                            />
-                          }
-                        >
-                          <span className="tabular-nums">
-                            {mainRecipes.length}{' '}
-                            {mainRecipes.length === 1
-                              ? 'przepis'
-                              : mainRecipes.length >= 2 && mainRecipes.length <= 4
-                                ? 'przepisy'
-                                : 'przepisów'}
-                          </span>
-                        </GlassPill>
-                      </div>
                       <h1 className="text-3xl font-semibold tracking-tight text-stone-900 sm:text-4xl dark:text-stone-50">
                         Nasze Przepisy
                       </h1>

@@ -24,6 +24,8 @@ export interface PizzaCalculatorViewProps {
   recipes?: RecipeRow[]
   onSelectRecipe?: (id: string) => void
   onToggleFavorite?: (id: string) => void | Promise<unknown>
+  subView?: 'calculator' | 'recipes'
+  onSubViewChange?: (next: 'calculator' | 'recipes') => void
 }
 
 export function PizzaCalculatorView({
@@ -32,8 +34,12 @@ export function PizzaCalculatorView({
   recipes = [],
   onSelectRecipe,
   onToggleFavorite,
+  subView: controlledSubView,
+  onSubViewChange,
 }: PizzaCalculatorViewProps) {
-  const [subView, setSubView] = useState<'calculator' | 'recipes'>('calculator')
+  const [internalSubView, setInternalSubView] = useState<'calculator' | 'recipes'>('calculator')
+  const subView = controlledSubView ?? internalSubView
+  const setSubView = onSubViewChange ?? setInternalSubView
   const [gridLayout, setGridLayout] = useRecipeGridLayout()
   const [selectedStyle, setSelectedStyle] = useState<PizzaStyleId>('napoletana')
   const preset = PIZZA_PRESETS[selectedStyle]

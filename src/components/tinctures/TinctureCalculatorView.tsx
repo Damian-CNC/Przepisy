@@ -34,6 +34,8 @@ export interface TinctureCalculatorViewProps {
   recipes?: RecipeRow[]
   onSelectRecipe?: (id: string) => void
   onToggleFavorite?: (id: string) => void | Promise<unknown>
+  subView?: 'calculator' | 'recipes'
+  onSubViewChange?: (next: 'calculator' | 'recipes') => void
 }
 
 export function TinctureCalculatorView({
@@ -42,8 +44,12 @@ export function TinctureCalculatorView({
   recipes = [],
   onSelectRecipe,
   onToggleFavorite,
+  subView: controlledSubView,
+  onSubViewChange,
 }: TinctureCalculatorViewProps) {
-  const [subView, setSubView] = useState<'calculator' | 'recipes'>('calculator')
+  const [internalSubView, setInternalSubView] = useState<'calculator' | 'recipes'>('calculator')
+  const subView = controlledSubView ?? internalSubView
+  const setSubView = onSubViewChange ?? setInternalSubView
   const [gridLayout, setGridLayout] = useRecipeGridLayout()
 
   // Wybór owocu
