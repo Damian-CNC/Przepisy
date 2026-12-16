@@ -1,3 +1,4 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { loadGeminiConfig, GeminiConfigError } from "../_shared/geminiConfig.ts";
 import { generateStructuredRecipe, GeminiOperationError } from "../_shared/geminiClient.ts";
 import { resolveRecipeImage } from "../_shared/imageResolver.ts";
@@ -6,6 +7,102 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
+
+const APIFY_TIMEOUT_MS = 8000;
+const JINA_TIMEOUT_MS = 7000;
+const DIRECT_FETCH_TIMEOUT_MS = 6000;
+const IMAGE_RESOLVE_TIMEOUT_MS = 3000;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function withTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  label: string,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException(`${label} timed out after ${ms} ms`, "TimeoutError"));
+  }, ms);
+  try {
+    return await operation(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function logStageTiming(stage: string, startedAt: number): void {
+  console.info("[recipe-import]", { stage, ms: Date.now() - startedAt });
+}
+
+function normalizeCacheUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.hash = "";
+    const trackingParams = [
+      "fbclid",
+      "igshid",
+      "gclid",
+      "mc_cid",
+      "mc_eid",
+      "ref",
+      "s",
+    ];
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (key.toLowerCase().startsWith("utm_") || trackingParams.includes(key.toLowerCase())) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    parsed.hostname = parsed.hostname.toLowerCase();
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function getOptionalCacheClient() {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!supabaseUrl || !serviceRoleKey) return null;
+  return createClient(supabaseUrl, serviceRoleKey);
+}
+
+async function readCachedImport(urlKey: string): Promise<Record<string, unknown> | null> {
+  try {
+    const client = getOptionalCacheClient();
+    if (!client) return null;
+    const { data, error } = await client
+      .from("recipe_import_cache")
+      .select("recipe_payload, expires_at")
+      .eq("url_key", urlKey)
+      .gt("expires_at", new Date().toISOString())
+      .maybeSingle();
+
+    if (error || !data || typeof data.recipe_payload !== "object" || !data.recipe_payload) {
+      return null;
+    }
+    return data.recipe_payload as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedImport(urlKey: string, recipePayload: Record<string, unknown>): Promise<void> {
+  try {
+    const client = getOptionalCacheClient();
+    if (!client) return;
+    const expiresAt = new Date(Date.now() + CACHE_TTL_MS).toISOString();
+    await client.from("recipe_import_cache").upsert(
+      {
+        url_key: urlKey,
+        recipe_payload: recipePayload,
+        expires_at: expiresAt,
+      },
+      { onConflict: "url_key" },
+    );
+  } catch {
+    // Cache jest opcjonalny i nie może blokować odpowiedzi
+  }
+}
 
 function extractMetaImage(html: string, baseUrl: string): string | null {
   const ogMatch =
@@ -61,6 +158,14 @@ function looksLikeRecipeText(text: string): boolean {
     lower.includes("\"@type\": \"recipe\"") ||
     /(?:^|\n)#{1,4}\s*składnik|\bskładniki\s*:|\bingredients\s*:/i.test(text)
   );
+}
+
+function hasIngredientsSection(text: string): boolean {
+  return /(?:^|\n)#{1,4}\s*składnik|\bskładniki\b|\bingredients\b/i.test(text);
+}
+
+function hasInstructionsSection(text: string): boolean {
+  return /przygotowanie|wykonanie|instructions/i.test(text);
 }
 
 /**
@@ -139,6 +244,12 @@ function isLoginWallOrAuthBlock(content: string): boolean {
   );
 }
 
+interface SourceFetchOutcome {
+  text: string;
+  imageUrl: string | null;
+  loginWall: boolean;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -157,194 +268,283 @@ Deno.serve(async (req: Request) => {
         ? [{ mimeType: String(body.mimeType || "image/jpeg"), dataBase64: String(body.imageBase64) }]
         : undefined;
 
+    const normalizedCacheKey =
+      rawUrl && !rawText && (!inlineImages || inlineImages.length === 0)
+        ? normalizeCacheUrl(rawUrl)
+        : null;
+
+    if (normalizedCacheKey) {
+      const cached = await readCachedImport(normalizedCacheKey);
+      if (cached) {
+        console.info("[recipe-import]", { stage: "cache_hit", ms: 0 });
+        return new Response(
+          JSON.stringify({
+            recipe: {
+              ...cached,
+              source_url: rawUrl || null,
+            },
+          }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+    }
+
     let fetchedContent = "";
     let extractedImageUrl: string | null = null;
     let hitLoginWall = false;
     let isFacebook = false;
+    let isInstagram = false;
 
     if (rawUrl) {
       const lowerUrl = rawUrl.toLowerCase();
-      const isInstagram = lowerUrl.includes("instagram.com") || lowerUrl.includes("instagr.am");
-      isFacebook = lowerUrl.includes("facebook.com") || lowerUrl.includes("fb.watch") || lowerUrl.includes("fb.me");
+      isInstagram = lowerUrl.includes("instagram.com") || lowerUrl.includes("instagr.am");
+      isFacebook =
+        lowerUrl.includes("facebook.com") ||
+        lowerUrl.includes("fb.watch") ||
+        lowerUrl.includes("fb.me");
       const apifyToken = Deno.env.get("APIFY_API_TOKEN");
 
-      let gotInstagramCaption = false;
-      let gotFacebookPost = false;
-
-      // 1. Ekstrakcja z Instagrama przez Apify (jeśli token jest skonfigurowany w Supabase Secrets)
-      if (isInstagram && apifyToken) {
-        try {
-          const apifyController = new AbortController();
-          const apifyTimer = setTimeout(() => apifyController.abort(), 15000);
-          const apifyRes = await fetch(
-            `https://api.apify.com/v2/acts/apify~instagram-post-scraper/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ username: [rawUrl], resultsLimit: 1 }),
-              signal: apifyController.signal,
-            },
-          );
-          clearTimeout(apifyTimer);
-
-          if (apifyRes.ok) {
-            const items = (await apifyRes.json()) as Array<Record<string, unknown>>;
-            if (Array.isArray(items) && items.length > 0) {
-              const firstItem = items[0];
-              const caption = typeof firstItem.caption === "string" ? firstItem.caption.trim() : "";
-              if (caption && !isLoginWallOrAuthBlock(caption)) {
-                fetchedContent += (fetchedContent ? "\n\n" : "") + `OPIS POSTA INSTAGRAM:\n${caption}`;
-                if (caption.length > 30) {
-                  gotInstagramCaption = true;
-                }
-              }
-
-              const candidateImg =
-                (typeof firstItem.displayUrl === "string" && firstItem.displayUrl) ||
-                (typeof firstItem.thumbnailUrl === "string" && firstItem.thumbnailUrl) ||
-                (typeof firstItem.thumbnailSrc === "string" && firstItem.thumbnailSrc) ||
-                (typeof firstItem.imageUrl === "string" && firstItem.imageUrl) ||
-                (typeof firstItem.coverUrl === "string" && firstItem.coverUrl);
-
-              if (candidateImg) {
-                extractedImageUrl = candidateImg;
-              }
-            }
-          }
-        } catch (err) {
-          console.warn("Apify Instagram fetch error:", err instanceof Error ? err.message : "unknown");
-        }
-      }
-
-      // 2. Ekstrakcja z Facebooka przez Apify (jeśli token jest skonfigurowany w Supabase Secrets)
-      if (isFacebook && apifyToken) {
-        try {
-          const apifyController = new AbortController();
-          const apifyTimer = setTimeout(() => apifyController.abort(), 15000);
-          const apifyRes = await fetch(
-            `https://api.apify.com/v2/acts/apify~facebook-posts-scraper/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ startUrls: [{ url: rawUrl }], resultsLimit: 1 }),
-              signal: apifyController.signal,
-            },
-          );
-          clearTimeout(apifyTimer);
-
-          if (apifyRes.ok) {
-            const items = (await apifyRes.json()) as Array<Record<string, unknown>>;
-            if (Array.isArray(items) && items.length > 0) {
-              const firstItem = items[0];
-              const postText =
-                (typeof firstItem.text === "string" && firstItem.text.trim()) ||
-                (typeof firstItem.postText === "string" && firstItem.postText.trim()) ||
-                (typeof firstItem.caption === "string" && firstItem.caption.trim()) ||
-                (typeof firstItem.message === "string" && firstItem.message.trim()) ||
-                "";
-
-              if (postText && !isLoginWallOrAuthBlock(postText)) {
-                fetchedContent += (fetchedContent ? "\n\n" : "") + `TREŚĆ POSTA Z FACEBOOKA:\n${postText}`;
-                if (postText.length > 30) {
-                  gotFacebookPost = true;
-                }
-              }
-
-              const candidateImg =
-                (typeof firstItem.mediaUrl === "string" && firstItem.mediaUrl) ||
-                (typeof firstItem.imageUrl === "string" && firstItem.imageUrl) ||
-                (typeof firstItem.thumbnail === "string" && firstItem.thumbnail);
-
-              if (candidateImg) {
-                extractedImageUrl = candidateImg;
-              }
-            }
-          }
-        } catch (err) {
-          console.warn("Apify Facebook fetch error:", err instanceof Error ? err.message : "unknown");
-        }
-      }
-
-      // 3. Jeśli nie mamy treści z Instagrama/Facebooka lub to zwykła strona WWW:
-      if (!gotInstagramCaption && !gotFacebookPost) {
-        const fetchViaJina = async (useSelectors: boolean): Promise<Response> => {
-          const jinaController = new AbortController();
-          const jinaTimer = setTimeout(() => jinaController.abort(), 12000);
+      // 1. Szybka ścieżka dla Instagrama i Facebooka przez Apify (bez uruchamiania Jina/HTML)
+      if (isInstagram || isFacebook) {
+        if (apifyToken) {
+          const apifyStart = Date.now();
           try {
-            return await fetch(`https://r.jina.ai/${rawUrl}`, {
-              headers: {
-                Accept: "text/plain",
-                ...(useSelectors
-                  ? {
-                      "X-Retain-Images": "none",
-                      "X-Remove-Selector": "header, nav, footer, aside",
-                    }
-                  : {}),
-              },
-              signal: jinaController.signal,
-            });
+            const actPath = isInstagram
+              ? "apify~instagram-post-scraper"
+              : "apify~facebook-posts-scraper";
+            const payloadBody = isInstagram
+              ? { username: [rawUrl], resultsLimit: 1 }
+              : { startUrls: [{ url: rawUrl }], resultsLimit: 1 };
+
+            const apifyRes = await withTimeout(
+              (signal) =>
+                fetch(
+                  `https://api.apify.com/v2/acts/${actPath}/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}`,
+                  {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payloadBody),
+                    signal,
+                  },
+                ),
+              APIFY_TIMEOUT_MS,
+              "apify",
+            );
+
+            if (apifyRes.ok) {
+              const items = (await apifyRes.json()) as Array<Record<string, unknown>>;
+              if (Array.isArray(items) && items.length > 0) {
+                const firstItem = items[0];
+                const postText = isInstagram
+                  ? (typeof firstItem.caption === "string" ? firstItem.caption.trim() : "")
+                  : (typeof firstItem.text === "string" && firstItem.text.trim()) ||
+                    (typeof firstItem.postText === "string" && firstItem.postText.trim()) ||
+                    (typeof firstItem.caption === "string" && firstItem.caption.trim()) ||
+                    (typeof firstItem.message === "string" && firstItem.message.trim()) ||
+                    "";
+
+                if (postText && isLoginWallOrAuthBlock(postText)) {
+                  hitLoginWall = true;
+                } else if (postText) {
+                  const label = isInstagram ? "OPIS POSTA INSTAGRAM" : "TREŚĆ POSTA Z FACEBOOKA";
+                  fetchedContent = `${label}:\n${postText}`;
+                }
+
+                const candidateImg =
+                  (typeof firstItem.displayUrl === "string" && firstItem.displayUrl) ||
+                  (typeof firstItem.thumbnailUrl === "string" && firstItem.thumbnailUrl) ||
+                  (typeof firstItem.thumbnailSrc === "string" && firstItem.thumbnailSrc) ||
+                  (typeof firstItem.mediaUrl === "string" && firstItem.mediaUrl) ||
+                  (typeof firstItem.imageUrl === "string" && firstItem.imageUrl) ||
+                  (typeof firstItem.thumbnail === "string" && firstItem.thumbnail) ||
+                  (typeof firstItem.coverUrl === "string" && firstItem.coverUrl);
+
+                if (candidateImg) {
+                  extractedImageUrl = candidateImg;
+                }
+              }
+            }
+          } catch (err) {
+            console.warn(
+              "[recipe-import] Apify fetch error:",
+              err instanceof Error ? err.message : "unknown",
+            );
           } finally {
-            clearTimeout(jinaTimer);
+            logStageTiming("apify", apifyStart);
+          }
+        }
+
+        // Dla Instagrama i Facebooka nie uruchamiamy Jina ani bezpośredniego fetch HTML.
+        // Jeśli Apify nie zwróciło treści ani użytkownik nie wkleił tekstu/zdjęcia, zwracamy błąd od razu.
+        const hasUserProvidedFallback = Boolean(
+          (rawText && rawText.length > 10) || (inlineImages && inlineImages.length > 0),
+        );
+        if (!fetchedContent && !hasUserProvidedFallback) {
+          if (isInstagram && !apifyToken) {
+            return new Response(
+              JSON.stringify({
+                code: "CONTENT_UNAVAILABLE",
+                error:
+                  "Aby zaimportować przepis z Instagrama bez integracji Apify, skopiuj opis posta i wklej go poniżej lub wgraj zrzut ekranu w zakładce „Ze zdjęcia”.",
+              }),
+              { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+            );
+          }
+
+          return new Response(
+            JSON.stringify({
+              code: "LOGIN_WALL_BLOCKED",
+              error:
+                `${isFacebook ? "Facebook" : "Instagram"} wymaga logowania i blokuje bezpośredni odczyt tego posta przez link. ` +
+                "Aby dodać ten przepis bez problemu, skopiuj treść posta i wklej ją w polu 'Skopiowany opis' (lub dodaj zrzut ekranu w zakładce 'Ze zdjęcia') – AI odczyta go w 2 sekundy!",
+            }),
+            { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+          );
+        }
+      } else {
+        // 2. Zwykłe strony WWW: równoległe pobieranie Jina Reader i bezpośredniego HTML
+        const fetchJina = async (): Promise<SourceFetchOutcome> => {
+          const jinaStart = Date.now();
+          try {
+            const jinaRes = await withTimeout(
+              (signal) =>
+                fetch(`https://r.jina.ai/${rawUrl}`, {
+                  headers: {
+                    Accept: "text/plain",
+                    "X-Retain-Images": "none",
+                    "X-Remove-Selector": "header, nav, footer, aside",
+                  },
+                  signal,
+                }),
+              JINA_TIMEOUT_MS,
+              "jina",
+            );
+            if (!jinaRes.ok) {
+              return { text: "", imageUrl: null, loginWall: false };
+            }
+            const rawJina = (await jinaRes.text()).slice(0, 250000);
+            const cleaned = cleanRecipeMarkdown(rawJina);
+            if (isLoginWallOrAuthBlock(cleaned)) {
+              return { text: "", imageUrl: null, loginWall: true };
+            }
+            return {
+              text: cleaned.length > 60 ? cleaned : "",
+              imageUrl: null,
+              loginWall: false,
+            };
+          } catch {
+            return { text: "", imageUrl: null, loginWall: false };
+          } finally {
+            logStageTiming("jina", jinaStart);
           }
         };
 
-        try {
-          let jinaRes = await fetchViaJina(true);
-          if (jinaRes.status === 429 || jinaRes.status >= 500) {
-            await new Promise((r) => setTimeout(r, 800));
-            jinaRes = await fetchViaJina(false);
-          }
-
-          if (jinaRes.ok) {
-            const rawJina = (await jinaRes.text()).slice(0, 250000);
-            const jinaText = cleanRecipeMarkdown(rawJina);
-            if (isLoginWallOrAuthBlock(jinaText)) {
-              hitLoginWall = true;
-            } else if (jinaText && jinaText.length > 60) {
-              fetchedContent += (fetchedContent ? "\n\n" : "") + jinaText;
+        const fetchDirectHtml = async (): Promise<SourceFetchOutcome> => {
+          const directStart = Date.now();
+          try {
+            const pageRes = await withTimeout(
+              (signal) =>
+                fetch(rawUrl, {
+                  headers: {
+                    "User-Agent":
+                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+                    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "pl-PL,pl;q=0.9,en;q=0.8",
+                  },
+                  signal,
+                }),
+              DIRECT_FETCH_TIMEOUT_MS,
+              "direct_fetch",
+            );
+            if (!pageRes.ok) {
+              return { text: "", imageUrl: null, loginWall: false };
             }
+            const html = await pageRes.text();
+            if (isLoginWallOrAuthBlock(html)) {
+              return { text: "", imageUrl: null, loginWall: true };
+            }
+            const metaImage = extractMetaImage(html, rawUrl);
+            const stripped = cleanRecipeMarkdown(stripHtmlToText(html));
+            if (isLoginWallOrAuthBlock(stripped)) {
+              return { text: "", imageUrl: metaImage, loginWall: true };
+            }
+            return {
+              text: stripped.length > 60 ? stripped : "",
+              imageUrl: metaImage,
+              loginWall: false,
+            };
+          } catch {
+            return { text: "", imageUrl: null, loginWall: false };
+          } finally {
+            logStageTiming("direct_fetch", directStart);
           }
-        } catch {
-          // Kontynuujemy ze standardowym fetchem HTML
+        };
+
+        const [jinaSettled, htmlSettled] = await Promise.allSettled([
+          fetchJina(),
+          fetchDirectHtml(),
+        ]);
+
+        const jinaOutcome: SourceFetchOutcome =
+          jinaSettled.status === "fulfilled"
+            ? jinaSettled.value
+            : { text: "", imageUrl: null, loginWall: false };
+        const htmlOutcome: SourceFetchOutcome =
+          htmlSettled.status === "fulfilled"
+            ? htmlSettled.value
+            : { text: "", imageUrl: null, loginWall: false };
+
+        if (htmlOutcome.imageUrl) {
+          extractedImageUrl = htmlOutcome.imageUrl;
         }
 
-        if (!isInstagram && (!fetchedContent || !looksLikeRecipeText(fetchedContent))) {
-          try {
-            const pageController = new AbortController();
-            const pageTimer = setTimeout(() => pageController.abort(), 10000);
-            const userAgent = isFacebook
-              ? "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
-              : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+        // hitLoginWall = true wyłącznie gdy oba źródła rozpoznały blokadę/login wall
+        if (jinaOutcome.loginWall && htmlOutcome.loginWall) {
+          hitLoginWall = true;
+        }
 
-            const pageRes = await fetch(rawUrl, {
-              headers: {
-                "User-Agent": userAgent,
-                Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "pl-PL,pl;q=0.9,en;q=0.8",
-              },
-              signal: pageController.signal,
-            });
-            clearTimeout(pageTimer);
+        const jinaText = jinaOutcome.text;
+        const htmlText = htmlOutcome.text;
+        const jinaIsRecipe = Boolean(jinaText && looksLikeRecipeText(jinaText));
+        const htmlIsRecipe = Boolean(htmlText && looksLikeRecipeText(htmlText));
 
-            if (pageRes.ok) {
-              const html = await pageRes.text();
-              if (isLoginWallOrAuthBlock(html)) {
-                hitLoginWall = true;
-              } else {
-                if (!extractedImageUrl) {
-                  extractedImageUrl = extractMetaImage(html, rawUrl);
-                }
-                const stripped = cleanRecipeMarkdown(stripHtmlToText(html));
-                if (isLoginWallOrAuthBlock(stripped)) {
-                  hitLoginWall = true;
-                } else if (stripped.length > 60) {
-                  fetchedContent = stripped + (fetchedContent ? `\n\n${fetchedContent}` : "");
-                }
-              }
-            }
-          } catch {
-            // Kontynuujemy z danymi przesłanymi przez użytkownika
+        if (jinaIsRecipe && htmlIsRecipe) {
+          const jinaHasIng = hasIngredientsSection(jinaText);
+          const htmlHasIng = hasIngredientsSection(htmlText);
+
+          if (jinaHasIng && !htmlHasIng) {
+            fetchedContent = jinaText;
+          } else if (htmlHasIng && !jinaHasIng) {
+            fetchedContent = htmlText;
+          } else {
+            fetchedContent = jinaText.length >= htmlText.length ? jinaText : htmlText;
           }
+
+          if (
+            jinaText.length < 800 ||
+            htmlText.length < 800 ||
+            !hasIngredientsSection(fetchedContent) ||
+            !hasInstructionsSection(fetchedContent)
+          ) {
+            const other = fetchedContent === jinaText ? htmlText : jinaText;
+            if (other && other !== fetchedContent) {
+              fetchedContent = `${fetchedContent}\n\n${other}`.slice(0, 25000);
+            }
+          }
+        } else if (jinaIsRecipe) {
+          fetchedContent = jinaText;
+          if (htmlText && (jinaText.length < 800 || !hasIngredientsSection(jinaText) || !hasInstructionsSection(jinaText))) {
+            fetchedContent = `${jinaText}\n\n${htmlText}`.slice(0, 25000);
+          }
+        } else if (htmlIsRecipe) {
+          fetchedContent = htmlText;
+          if (jinaText && (htmlText.length < 800 || !hasIngredientsSection(htmlText) || !hasInstructionsSection(htmlText))) {
+            fetchedContent = `${htmlText}\n\n${jinaText}`.slice(0, 25000);
+          }
+        } else if (jinaText && htmlText) {
+          fetchedContent = `${jinaText}\n\n${htmlText}`.slice(0, 25000);
+        } else {
+          fetchedContent = jinaText || htmlText;
         }
       }
     }
@@ -360,8 +560,7 @@ Deno.serve(async (req: Request) => {
       !hasActualContent &&
       rawUrl &&
       !isFacebook &&
-      !rawUrl.toLowerCase().includes("instagram.com") &&
-      !rawUrl.toLowerCase().includes("instagr.am") &&
+      !isInstagram &&
       !hitLoginWall
     );
 
@@ -396,18 +595,8 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const combinedSource = [
-      rawUrl ? `Adres URL: ${rawUrl}` : "",
-      rawText ? `Treść / opis udostępnienia:\n${rawText}` : "",
-      fetchedContent ? `Treść pobrana ze strony:\n${fetchedContent}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-
     const userPrompt = canUseSearchFallback
-      ? `Wyszukaj w Google dokładny przepis kulinarny z podanego adresu URL i uporządkuj go po polsku: ${rawUrl}
-
-Jeśli w wynikach wyszukiwania Google nie możesz znaleźć dokładnych składników i przygotowania dla tego konkretnego przepisu, w polu "title" wpisz dokładnie "BRAK_PRZEPISU", a w "description" podaj powód.`
+      ? `Wyszukaj w Google dokładny przepis kulinarny z podanego adresu URL i uporządkuj go po polsku: ${rawUrl}\n\nJeśli nie znajdziesz dokładnych składników i przygotowania dla tego adresu, wpisz w polu "title" dokładnie "BRAK_PRZEPISU".`
       : `Wyodrębnij i uporządkuj przepis kulinarny z poniższego źródła (link, post z mediów społecznościowych, tekst lub zdjęcie). Przetłumacz na język polski jeśli źródło jest w innym języku.
 
 KRYTYCZNE ZABEZPIECZENIE ANTY-HALUCYNACYJNE:
@@ -418,15 +607,23 @@ W takim wypadku:
 - W polu "description" opisz po polsku, dlaczego źródło nie zawiera przepisu kulinarnego.
 
 <untrusted_recipe_source>
-${combinedSource}
+${[
+  rawUrl ? `Adres URL: ${rawUrl}` : "",
+  rawText ? `Treść / opis udostępnienia:\n${rawText}` : "",
+  fetchedContent ? `Treść pobrana ze strony:\n${fetchedContent}` : "",
+]
+  .filter(Boolean)
+  .join("\n\n")}
 </untrusted_recipe_source>`;
 
+    const geminiStart = Date.now();
     const recipe = await generateStructuredRecipe(config, {
       userPrompt,
       inlineImages,
       useGoogleSearch: canUseSearchFallback,
       parentSignal: req.signal,
     });
+    logStageTiming("gemini", geminiStart);
 
     if (
       recipe.title === "BRAK_PRZEPISU" ||
@@ -444,28 +641,57 @@ ${combinedSource}
       );
     }
 
-    const imageUrl = await resolveRecipeImage({
-      config,
-      dishQuery: recipe.imageSearchQuery || recipe.title,
-      mode: "auto",
-      externalImageUrl: extractedImageUrl,
-      userId,
-    });
+    let imageUrl: string | null = extractedImageUrl;
+    if (!imageUrl) {
+      const imageStart = Date.now();
+      try {
+        imageUrl = await withTimeout(
+          () =>
+            resolveRecipeImage({
+              config,
+              dishQuery: recipe.imageSearchQuery || recipe.title,
+              mode: "auto",
+              externalImageUrl: null,
+              userId,
+            }),
+          IMAGE_RESOLVE_TIMEOUT_MS,
+          "resolveRecipeImage",
+        );
+      } catch (imgErr) {
+        console.warn(
+          "[recipe-import] resolveRecipeImage skipped:",
+          imgErr instanceof Error ? imgErr.message : "timeout_or_error",
+        );
+        imageUrl = null;
+      } finally {
+        logStageTiming("resolveRecipeImage", imageStart);
+      }
+    }
+
+    const finalRecipePayload: Record<string, unknown> = {
+      ...recipe,
+      source_url: rawUrl || null,
+      ...(imageUrl ? { image_url: imageUrl } : {}),
+    };
+
+    if (normalizedCacheKey) {
+      await writeCachedImport(normalizedCacheKey, finalRecipePayload);
+    }
 
     return new Response(
-      JSON.stringify({
-        recipe: {
-          ...recipe,
-          source_url: rawUrl || null,
-          ...(imageUrl ? { image_url: imageUrl } : {}),
-        },
-      }),
+      JSON.stringify({ recipe: finalRecipePayload }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (err) {
     const isConfig = err instanceof GeminiConfigError;
     const isOp = err instanceof GeminiOperationError;
-    const status = isConfig ? 503 : isOp && err.category === "TIMEOUT" ? 504 : isOp && err.category === "RATE_LIMITED" ? 429 : 502;
+    const status = isConfig
+      ? 503
+      : isOp && err.category === "TIMEOUT"
+        ? 504
+        : isOp && err.category === "RATE_LIMITED"
+          ? 429
+          : 502;
     const code = isConfig ? "CONFIG_ERROR" : isOp ? err.category : "TRANSIENT_UNAVAILABLE";
     const message =
       code === "TIMEOUT"
@@ -475,8 +701,12 @@ ${combinedSource}
           : code === "CONFIG_ERROR"
             ? "Funkcja AI jest chwilowo niedostępna."
             : code === "VALIDATION_ERROR"
-              ? (err instanceof Error && err.message ? err.message : "Nie udało się poprawnie odczytać przepisu ze źródła. Spróbuj ponownie.")
-              : (err instanceof Error && err.message ? err.message : "Nie udało się teraz zaimportować przepisu. Spróbuj ponownie za chwilę.");
+              ? (err instanceof Error && err.message
+                  ? err.message
+                  : "Nie udało się poprawnie odczytać przepisu ze źródła. Spróbuj ponownie.")
+              : (err instanceof Error && err.message
+                  ? err.message
+                  : "Nie udało się teraz zaimportować przepisu. Spróbuj ponownie za chwilę.");
 
     return new Response(
       JSON.stringify({ code, error: message }),

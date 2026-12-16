@@ -88,7 +88,7 @@ export function loadGeminiConfig(
     throw new GeminiConfigError("Brak wymaganego sekretu GEMINI_API_KEY.");
   }
 
-  const rawPrimary = envGetter("GEMINI_PRIMARY_MODEL");
+  const rawPrimary = envGetter("GEMINI_MODEL") ?? envGetter("GEMINI_PRIMARY_MODEL");
   const primaryModel = normalizeModelName(
     rawPrimary === undefined ? DEFAULT_RECIPE_MODEL : rawPrimary,
   );

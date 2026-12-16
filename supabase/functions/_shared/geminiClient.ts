@@ -92,17 +92,16 @@ function parseRetryAfterHeader(headerValue: string | null): number | undefined {
 }
 
 function getThinkingConfigForModel(model: string): Record<string, unknown> | undefined {
-  if (model.includes("flash-lite")) {
+  if (
+    model.includes("gemini-3") ||
+    model.includes("flash-lite") ||
+    model.includes("3.5") ||
+    model.includes("3.8") ||
+    model.includes("3.1")
+  ) {
     return { thinkingLevel: "minimal" };
   }
-  if (
-    model.includes("3.8") ||
-    model.includes("3.6") ||
-    model.includes("latest") ||
-    model.includes("gemini-3") ||
-    model.includes("hydrogen") ||
-    model.includes("gemini-4")
-  ) {
+  if (model.includes("hydrogen") || model.includes("gemini-4")) {
     return { thinkingLevel: "low" };
   }
   return undefined;
