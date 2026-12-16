@@ -136,7 +136,7 @@ export function loadGeminiConfig(
 
   const attemptTimeoutMs = parsePositiveInt(
     envGetter("GEMINI_ATTEMPT_TIMEOUT_MS"),
-    25000,
+    20000,
     "GEMINI_ATTEMPT_TIMEOUT_MS",
   );
   const totalTimeoutMs = parsePositiveInt(

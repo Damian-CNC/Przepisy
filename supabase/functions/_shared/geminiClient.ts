@@ -253,7 +253,11 @@ export async function generateStructuredRecipe(
         );
       }
 
-      const attemptTimeoutMs = Math.min(config.attemptTimeoutMs, remainingBudgetMs);
+      const maxAttemptLimitMs =
+        config.attemptTimeoutMs > 0
+          ? Math.min(config.attemptTimeoutMs, 20000)
+          : 20000;
+      const attemptTimeoutMs = Math.min(maxAttemptLimitMs, remainingBudgetMs);
       const attemptController = new AbortController();
       let timedOutThisAttempt = false;
 
@@ -456,12 +460,15 @@ export async function generateStructuredRecipe(
           throw normalizedErr;
         }
 
-        // Model niedostępny/wycofany -> nie ponawiaj na tym samym modelu, przejdź od razu do fallbacku
-        if (normalizedErr.category === "MODEL_NOT_FOUND") {
+        // Model niedostępny/wycofany lub TIMEOUT -> nie ponawiaj na tym samym modelu
+        if (
+          normalizedErr.category === "MODEL_NOT_FOUND" ||
+          normalizedErr.category === "TIMEOUT"
+        ) {
           break;
         }
 
-        // Błędy przejściowe (TIMEOUT, TRANSIENT_UNAVAILABLE, RATE_LIMITED, VALIDATION_ERROR):
+        // Błędy przejściowe (TRANSIENT_UNAVAILABLE, RATE_LIMITED, VALIDATION_ERROR):
         // Jeśli mamy jeszcze próbę dla TEGO samego modelu i budżet czasu pozwala — wykonaj backoff z jitterem
         if (attempt < maxAttemptsForModel) {
           const baseBackoffMs = Math.min(400 * Math.pow(2, attempt - 1), 2500);
