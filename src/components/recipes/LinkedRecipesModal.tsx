@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import {
   AlertCircle,
   ChefHat,
@@ -391,27 +391,17 @@ function LinkedRecipesEditor({
   )
 }
 
-export function LinkedRecipesModal({
-  isOpen,
+function LinkedRecipesModalInner({
   onClose,
   recipe,
   allRecipes,
   onSave,
-}: LinkedRecipesModalProps) {
+}: Omit<LinkedRecipesModalProps, 'isOpen'>) {
   const [links, setLinks] = useState<LinkedRecipeItem[]>(() => extractLinkedRecipes(recipe))
   const [selectedCandidateId, setSelectedCandidateId] = useState<string>('')
   const [candidateLabel, setCandidateLabel] = useState<string>(DEFAULT_LABEL)
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (isOpen) {
-      setLinks(extractLinkedRecipes(recipe))
-      setSelectedCandidateId('')
-      setCandidateLabel(DEFAULT_LABEL)
-      setSaveError(null)
-    }
-  }, [isOpen, recipe])
 
   const handleSaveAll = async () => {
     if (isSaving) return
@@ -444,7 +434,7 @@ export function LinkedRecipesModal({
 
   return (
     <GlassModal
-      isOpen={isOpen}
+      isOpen={true}
       onClose={() => {
         if (!isSaving) onClose()
       }}
@@ -477,25 +467,30 @@ export function LinkedRecipesModal({
         </>
       }
     >
-      {isOpen && (
-        <LinkedRecipesEditor
-          key={`${recipe.id}-${isOpen ? 'open' : 'closed'}`}
-          recipe={recipe}
-          allRecipes={allRecipes}
-          onClose={onClose}
-          onSave={onSave}
-          isSaving={isSaving}
-          setIsSaving={setIsSaving}
-          links={links}
-          setLinks={setLinks}
-          selectedCandidateId={selectedCandidateId}
-          setSelectedCandidateId={setSelectedCandidateId}
-          candidateLabel={candidateLabel}
-          setCandidateLabel={setCandidateLabel}
-          saveError={saveError}
-          setSaveError={setSaveError}
-        />
-      )}
+      <LinkedRecipesEditor
+        recipe={recipe}
+        allRecipes={allRecipes}
+        onClose={onClose}
+        onSave={onSave}
+        isSaving={isSaving}
+        setIsSaving={setIsSaving}
+        links={links}
+        setLinks={setLinks}
+        selectedCandidateId={selectedCandidateId}
+        setSelectedCandidateId={setSelectedCandidateId}
+        candidateLabel={candidateLabel}
+        setCandidateLabel={setCandidateLabel}
+        saveError={saveError}
+        setSaveError={setSaveError}
+      />
     </GlassModal>
   )
+}
+
+export function LinkedRecipesModal({
+  isOpen,
+  ...rest
+}: LinkedRecipesModalProps) {
+  if (!isOpen) return null
+  return <LinkedRecipesModalInner key={rest.recipe.id} {...rest} />
 }
