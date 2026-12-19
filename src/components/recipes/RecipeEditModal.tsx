@@ -9,6 +9,7 @@ import {
   Utensils,
   ChevronRight,
 } from 'lucide-react'
+import { buildNutritionWithTip, extractRecipeTip } from '../../lib/recipesApi'
 import type {
   RecipeCategory,
   RecipeIngredient,
@@ -39,6 +40,7 @@ export function RecipeEditModal({
     (recipe.category as RecipeCategory) || 'Obiad',
   )
   const [description, setDescription] = useState(recipe.description || '')
+  const [tip, setTip] = useState(() => extractRecipeTip(recipe))
   const [prepTimeMinutes, setPrepTimeMinutes] = useState(recipe.prep_time_minutes ?? 15)
   const [cookTimeMinutes, setCookTimeMinutes] = useState(recipe.cook_time_minutes ?? 0)
   const [servings, setServings] = useState(recipe.servings ?? 2)
@@ -74,6 +76,7 @@ export function RecipeEditModal({
       setTitle(recipe.title || '')
       setCategory((recipe.category as RecipeCategory) || 'Obiad')
       setDescription(recipe.description || '')
+      setTip(extractRecipeTip(recipe))
       setPrepTimeMinutes(recipe.prep_time_minutes ?? 15)
       setCookTimeMinutes(recipe.cook_time_minutes ?? 0)
       setServings(recipe.servings ?? 2)
@@ -143,6 +146,7 @@ export function RecipeEditModal({
         title: trimmedTitle,
         category,
         description: description.trim() || null,
+        nutrition: buildNutritionWithTip(recipe.nutrition, tip),
         prep_time_minutes: Math.max(0, Number(prepTimeMinutes) || 0),
         cook_time_minutes: Math.max(0, Number(cookTimeMinutes) || 0),
         servings: Math.max(1, Number(servings) || 2),
@@ -238,8 +242,24 @@ export function RecipeEditModal({
                 autoCorrect="off"
                 spellCheck={false}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Opcjonalny krótki opis lub wskazówka ogólna..."
+                placeholder="Opcjonalny krótki opis przepisu..."
                 className="w-full rounded-xl border border-stone-900/15 bg-white/70 px-3.5 py-2 text-sm text-stone-900 focus:border-amber-500 focus:outline-none dark:border-white/15 dark:bg-zinc-900/70 dark:text-stone-100"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                Wskazówka (wyświetlana pod opisem)
+              </label>
+              <textarea
+                rows={2}
+                value={tip}
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(e) => setTip(e.target.value)}
+                placeholder="np. Najlepiej smakuje następnego dnia albo z kleksem śmietany..."
+                className="w-full rounded-xl border border-amber-500/30 bg-amber-500/5 px-3.5 py-2 text-sm text-stone-900 focus:border-amber-500 focus:outline-none dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-stone-100"
               />
             </div>
 

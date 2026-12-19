@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import {
   extractLinkedRecipes,
+  extractRecipeTip,
   formatScaledAmount,
   groupIngredientsBySection,
   toSafeHttpUrl,
@@ -95,6 +96,7 @@ export function RecipeDetailView({
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
 
   const linkedRecipes = extractLinkedRecipes(recipe)
+  const recipeTip = extractRecipeTip(recipe)
 
   const photoInputRef = useRef<HTMLInputElement>(null)
   const heroWrapperRef = useRef<HTMLDivElement>(null)
@@ -430,7 +432,8 @@ export function RecipeDetailView({
               {linkedRecipes.map((linked) => {
                 const target = allRecipes.find((r) => r.id === linked.recipe_id)
                 const displayTitle = target?.title || linked.label || 'Powiązany przepis'
-                const displayLabel = linked.label ? `${linked.label}: ` : ''
+                const cleanedLabel = linked.label ? linked.label.replace(/:+\s*$/, '').trim() : ''
+                const displayLabel = cleanedLabel ? `${cleanedLabel}: ` : ''
                 return (
                   <button
                     key={linked.recipe_id}
@@ -603,6 +606,19 @@ export function RecipeDetailView({
                 <p className="max-w-xl text-base leading-relaxed text-stone-700 dark:text-stone-200">
                   {recipe.description}
                 </p>
+              )}
+
+              {recipeTip && (
+                <div className="flex max-w-xl items-start gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-amber-950 dark:border-amber-400/25 dark:bg-amber-500/12 dark:text-amber-200">
+                  <Lightbulb
+                    className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <span className="font-semibold">Wskazówka: </span>
+                    {recipeTip}
+                  </span>
+                </div>
               )}
 
               <div className="flex flex-wrap items-center gap-2">

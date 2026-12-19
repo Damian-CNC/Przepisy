@@ -18,6 +18,27 @@ import {
   type StepIngredient,
 } from './supabase'
 
+export function extractRecipeTip(recipe: RecipeRow | null | undefined): string {
+  if (!recipe || !recipe.nutrition || typeof recipe.nutrition !== 'object') return ''
+  const raw = (recipe.nutrition as Record<string, unknown>).tip
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+export function buildNutritionWithTip(
+  existingNutrition: Record<string, unknown> | null | undefined,
+  tip: string | null | undefined,
+): Record<string, unknown> | null {
+  const next: Record<string, unknown> =
+    existingNutrition && typeof existingNutrition === 'object' ? { ...existingNutrition } : {}
+  const trimmed = (tip ?? '').trim()
+  if (trimmed) {
+    next.tip = trimmed
+  } else {
+    delete next.tip
+  }
+  return Object.keys(next).length > 0 ? next : null
+}
+
 export function extractLinkedRecipes(recipe: RecipeRow | null | undefined): LinkedRecipeItem[] {
   if (!recipe) return []
   if (Array.isArray(recipe.linked_recipes) && recipe.linked_recipes.length > 0) {
@@ -1408,8 +1429,18 @@ export async function patchRecipe(id: string, payload: RecipeUpdate): Promise<Re
       (errMsg.includes('column') || errMsg.includes('schema') || errMsg.includes('does not exist'))
     ) {
       const { linked_recipes, ...restPayload } = payload
-      const existingNutrition =
-        payload.nutrition && typeof payload.nutrition === 'object' ? payload.nutrition : {}
+      let existingNutrition: Record<string, unknown> =
+        payload.nutrition && typeof payload.nutrition === 'object' ? { ...payload.nutrition } : {}
+      if (!payload.nutrition) {
+        const { data: currentRow } = await supabase
+          .from('recipes')
+          .select('nutrition')
+          .eq('id', id)
+          .maybeSingle()
+        if (currentRow?.nutrition && typeof currentRow.nutrition === 'object') {
+          existingNutrition = { ...(currentRow.nutrition as Record<string, unknown>) }
+        }
+      }
       const fallbackPayload: RecipeUpdate = {
         ...restPayload,
         nutrition: {

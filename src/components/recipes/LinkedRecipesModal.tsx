@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import {
   AlertCircle,
   ChefHat,
@@ -41,6 +41,10 @@ interface LinkedRecipesEditorProps {
   setIsSaving: (saving: boolean) => void
   links: LinkedRecipeItem[]
   setLinks: React.Dispatch<React.SetStateAction<LinkedRecipeItem[]>>
+  selectedCandidateId: string
+  setSelectedCandidateId: React.Dispatch<React.SetStateAction<string>>
+  candidateLabel: string
+  setCandidateLabel: React.Dispatch<React.SetStateAction<string>>
   saveError: string | null
   setSaveError: (error: string | null) => void
 }
@@ -50,11 +54,13 @@ function LinkedRecipesEditor({
   allRecipes,
   links,
   setLinks,
+  selectedCandidateId,
+  setSelectedCandidateId,
+  candidateLabel,
+  setCandidateLabel,
   saveError,
 }: LinkedRecipesEditorProps) {
   const baseId = useId()
-  const [selectedCandidateId, setSelectedCandidateId] = useState<string>('')
-  const [candidateLabel, setCandidateLabel] = useState<string>(DEFAULT_LABEL)
   const [candidateSearch, setCandidateSearch] = useState<string>('')
 
   // Dostępne przepisy do podpięcia (z wyłączeniem edytowanego przepisu i już podpiętych)
@@ -393,15 +399,37 @@ export function LinkedRecipesModal({
   onSave,
 }: LinkedRecipesModalProps) {
   const [links, setLinks] = useState<LinkedRecipeItem[]>(() => extractLinkedRecipes(recipe))
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string>('')
+  const [candidateLabel, setCandidateLabel] = useState<string>(DEFAULT_LABEL)
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (isOpen) {
+      setLinks(extractLinkedRecipes(recipe))
+      setSelectedCandidateId('')
+      setCandidateLabel(DEFAULT_LABEL)
+      setSaveError(null)
+    }
+  }, [isOpen, recipe])
 
   const handleSaveAll = async () => {
     if (isSaving) return
     setIsSaving(true)
     setSaveError(null)
     try {
-      await onSave(links)
+      const nextLinks = [...links]
+      if (
+        selectedCandidateId &&
+        selectedCandidateId !== recipe.id &&
+        !nextLinks.some((item) => item.recipe_id === selectedCandidateId)
+      ) {
+        nextLinks.push({
+          recipe_id: selectedCandidateId,
+          label: candidateLabel.trim() || DEFAULT_LABEL,
+        })
+      }
+      await onSave(nextLinks)
       onClose()
     } catch (err) {
       setSaveError(
@@ -460,6 +488,10 @@ export function LinkedRecipesModal({
           setIsSaving={setIsSaving}
           links={links}
           setLinks={setLinks}
+          selectedCandidateId={selectedCandidateId}
+          setSelectedCandidateId={setSelectedCandidateId}
+          candidateLabel={candidateLabel}
+          setCandidateLabel={setCandidateLabel}
           saveError={saveError}
           setSaveError={setSaveError}
         />
