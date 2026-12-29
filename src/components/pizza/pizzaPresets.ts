@@ -1,4 +1,4 @@
-export type PizzaStyleId = 'napoletana' | 'classica' | 'teglia' | 'ny2h'
+export type PizzaStyleId = 'napoletana' | 'classica' | 'teglia' | 'ny2h' | 'tonda'
 
 export interface PizzaPreset {
   id: PizzaStyleId
@@ -103,6 +103,27 @@ export const PIZZA_PRESETS: Record<PizzaStyleId, PizzaPreset> = {
     defaultYeastType: 'dry',
     bakingTempNote: 'Piekarnik max (~275–300°C, termoobieg + grill) lub patelnia stalowa/żeliwna',
     bakingProcedure:
-      'Wyrabiaj ciasto ręcznie 5–7 min, odstaw na 45 min, podziel na kulki i zostaw na 1,5–2h (optymalnie 3–6h). Rozciągaj na grubej warstwie semoliny (lub mąki kukurydzianej). Piecz na 2. półce od góry na nagrzanym kamieniu/stali (30–45 min nagrzewania) przez 5–7 min w trybie termoobieg + górny grill, albo na naoliwionej patelni żeliwnej.',
+      'Wyrabiaj ciasto ręcznie 5–7 min, odstaw na 45 min, podziel na kulki i zostaw na 1,5–2h (optymalnie 3–6h). Rozciągaj na grubej warstwie semoliny (lub mąki kukurydzianej). Piecz na 2. półce od góry na nagrzanym kamieniu/stali (30–45 min nagrzewania) przez 5–7 min w trybie termoobieg + górny grill, albo na naoliwionej patelni żeliwniej.',
+  },
+  tonda: {
+    id: 'tonda',
+    name: 'Pizza Tonda alla Romana',
+    shortName: 'Tonda Romana',
+    subtitle: 'Cienka okrągła rzymska (wg opakowania)',
+    description:
+      'Cienka, równomiernie chrupiąca okrągła pizza rzymska na bazie mieszanki z opakowania (13 g białka / 100 g).',
+    defaultBalls: 4,
+    defaultBallWeight: 220,
+    defaultHydration: 70,
+    defaultSaltPerKg: 25,
+    defaultOilPerKg: 20,
+    defaultSugarPerKg: 0,
+    defaultTotalHours: 48,
+    defaultFridgeHours: 44,
+    defaultRoomTemp: 20,
+    defaultYeastType: 'fresh',
+    bakingTempNote: 'Piec 380–400°C (wg opakowania) na nagrzanym kamieniu lub stali',
+    bakingProcedure:
+      'Hydratacja min. 70% (700g wody/1 kg). Drożdże świeże: 2g (24h), 1,5g (48h – szczyt), 1g (72h) na 1 kg. Temp. końcowa ciasta 23–25°C, odpoczynek w masie min. 40 min w 20°C, dojrzewanie 24–72h w 4–6°C, garowanie w kulkach min. 3h w 20°C. Piecz w 380–400°C.',
   },
 }
