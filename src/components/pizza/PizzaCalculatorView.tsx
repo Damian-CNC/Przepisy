@@ -17,6 +17,9 @@ import type { RecipeInsert, RecipeRow } from '../../lib/supabase'
 import type { PizzaStyleId } from './pizzaPresets'
 import { PIZZA_PRESETS } from './pizzaPresets'
 import { calculatePizzaRecipe } from './pizzaMath'
+import { TegliaRomanaCalculator } from './TegliaRomanaCalculator'
+
+export type PizzaSubView = 'calculator' | 'teglia' | 'recipes'
 
 export interface PizzaCalculatorViewProps {
   onSaveRecipe: (payload: RecipeInsert) => Promise<unknown>
@@ -24,8 +27,8 @@ export interface PizzaCalculatorViewProps {
   recipes?: RecipeRow[]
   onSelectRecipe?: (id: string) => void
   onToggleFavorite?: (id: string) => void | Promise<unknown>
-  subView?: 'calculator' | 'recipes'
-  onSubViewChange?: (next: 'calculator' | 'recipes') => void
+  subView?: PizzaSubView
+  onSubViewChange?: (next: PizzaSubView) => void
 }
 
 export function PizzaCalculatorView({
@@ -37,7 +40,7 @@ export function PizzaCalculatorView({
   subView: controlledSubView,
   onSubViewChange,
 }: PizzaCalculatorViewProps) {
-  const [internalSubView, setInternalSubView] = useState<'calculator' | 'recipes'>('calculator')
+  const [internalSubView, setInternalSubView] = useState<PizzaSubView>('calculator')
   const subView = controlledSubView ?? internalSubView
   const setSubView = onSubViewChange ?? setInternalSubView
   const [gridLayout, setGridLayout] = useRecipeGridLayout()
@@ -236,12 +239,14 @@ export function PizzaCalculatorView({
         </div>
       </div>
 
-      {/* 2 Opcje u góry: 1. Kalkulator, 2. Przepisy (Liquid Glass kapsuła z płynnym wskaźnikiem) */}
-      <div className="liquid-glass relative grid grid-cols-2 items-center p-1 rounded-full max-w-xs mx-auto w-full">
+      {/* 3 Opcje u góry: 1. Kalkulator, 2. Teglia Romana, 3. Przepisy (Liquid Glass kapsuła z płynnym wskaźnikiem) */}
+      <div className="liquid-glass relative grid grid-cols-3 items-center p-1 rounded-full max-w-md mx-auto w-full">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] transition-transform duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform motion-reduce:transition-none"
-          style={{ transform: `translate3d(${subView === 'recipes' ? '100%' : '0%'}, 0, 0)` }}
+          className="pointer-events-none absolute inset-y-1 left-1 w-[calc(33.333%-0.17rem)] transition-transform duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform motion-reduce:transition-none"
+          style={{
+            transform: `translate3d(${subView === 'teglia' ? '100%' : subView === 'recipes' ? '200%' : '0%'}, 0, 0)`,
+          }}
         >
           <div className="size-full rounded-full bg-amber-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_2px_8px_rgba(245,158,11,0.3)]" />
         </div>
@@ -249,7 +254,7 @@ export function PizzaCalculatorView({
           type="button"
           onClick={() => setSubView('calculator')}
           className={cn(
-            'relative z-10 py-1.5 px-3 text-xs sm:text-sm font-semibold rounded-full transition-colors duration-200 cursor-pointer text-center',
+            'relative z-10 py-1.5 px-2 text-xs sm:text-sm font-semibold rounded-full transition-colors duration-200 cursor-pointer text-center truncate',
             subView === 'calculator'
               ? 'text-white dark:text-stone-950 font-bold'
               : 'text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100',
@@ -259,9 +264,21 @@ export function PizzaCalculatorView({
         </button>
         <button
           type="button"
+          onClick={() => setSubView('teglia')}
+          className={cn(
+            'relative z-10 py-1.5 px-2 text-xs sm:text-sm font-semibold rounded-full transition-colors duration-200 cursor-pointer text-center truncate',
+            subView === 'teglia'
+              ? 'text-white dark:text-stone-950 font-bold'
+              : 'text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100',
+          )}
+        >
+          Teglia Romana
+        </button>
+        <button
+          type="button"
           onClick={() => setSubView('recipes')}
           className={cn(
-            'relative z-10 py-1.5 px-3 text-xs sm:text-sm font-semibold rounded-full transition-colors duration-200 cursor-pointer text-center',
+            'relative z-10 py-1.5 px-2 text-xs sm:text-sm font-semibold rounded-full transition-colors duration-200 cursor-pointer text-center truncate',
             subView === 'recipes'
               ? 'text-white dark:text-stone-950 font-bold'
               : 'text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100',
@@ -271,8 +288,13 @@ export function PizzaCalculatorView({
         </button>
       </div>
 
-      {/* WIDOK: ZAPISANE PRZEPISY PIZZY */}
-      {subView === 'recipes' ? (
+      {/* WIDOK: PODKALKULATOR TEGLIA ALLA ROMANA (WG OPAKOWANIA) */}
+      {subView === 'teglia' ? (
+        <TegliaRomanaCalculator
+          onSaveRecipe={onSaveRecipe}
+          onOpenRecipes={() => setSubView('recipes')}
+        />
+      ) : subView === 'recipes' ? (
         <div>
           {pizzaRecipes.length === 0 ? (
             <GlassCard variant="elevated" padding="lg" className="text-center py-12">
@@ -433,7 +455,7 @@ export function PizzaCalculatorView({
                   id="pizza-ball-weight"
                   type="range"
                   min={180}
-                  max={450}
+                  max={800}
                   step={5}
                   value={ballWeight}
                   onChange={(e) => setBallWeight(Number(e.target.value))}
@@ -442,7 +464,7 @@ export function PizzaCalculatorView({
                 <div className="flex justify-between text-[10px] text-stone-500">
                   <span>180g (lekka)</span>
                   <span>250g (standard)</span>
-                  <span>450g (blacha)</span>
+                  <span>800g (blacha)</span>
                 </div>
               </div>
 
