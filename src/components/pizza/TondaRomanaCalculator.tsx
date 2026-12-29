@@ -13,24 +13,24 @@ import {
 import { GlassButton, GlassCard, GlassModal, cn } from '../ui'
 import type { RecipeInsert } from '../../lib/supabase'
 
-export interface TegliaRomanaCalculatorProps {
+export interface TondaRomanaCalculatorProps {
   onSaveRecipe: (payload: RecipeInsert) => Promise<unknown>
   onOpenRecipes?: () => void
 }
 
 type MaturationHours = 24 | 48 | 72
 
-interface PanPreset {
+interface BallPreset {
   id: string
   label: string
-  dimensions: string
+  sizeHint: string
   weightGrams: number
 }
 
-const PAN_PRESETS: readonly PanPreset[] = [
-  { id: '25x35', label: 'Mała', dimensions: '25×35 cm', weightGrams: 450 },
-  { id: '30x40', label: 'Standard', dimensions: '30×40 cm', weightGrams: 600 },
-  { id: '40x60', label: 'Profesjonalna', dimensions: '40×60 cm', weightGrams: 1200 },
+const BALL_PRESETS: readonly BallPreset[] = [
+  { id: '180', label: 'Klasyczna', sizeHint: '~28 cm', weightGrams: 180 },
+  { id: '220', label: 'Standard', sizeHint: '~30–32 cm', weightGrams: 220 },
+  { id: '260', label: 'Duża', sizeHint: '~33 cm', weightGrams: 260 },
 ]
 
 // Dokładna tabela z opakowania: gramy świeżych drożdży na 1 kg mieszanki
@@ -66,17 +66,17 @@ function roundTo(value: number, decimals: number): number {
   return Math.round(value * factor) / factor
 }
 
-function calculateTegliaFromPackage(params: {
-  trays: number
-  doughWeightPerTray: number
+function calculateTondaFromPackage(params: {
+  balls: number
+  ballWeight: number
   hydration: number
   maturationHours: MaturationHours
   saltPerKg: number
   oilPerKg: number
 }) {
-  const safeTrays = Math.max(1, Math.round(params.trays))
-  const safeWeight = Math.max(300, params.doughWeightPerTray)
-  const totalDoughWeight = safeTrays * safeWeight
+  const safeBalls = Math.max(1, Math.round(params.balls))
+  const safeWeight = Math.max(150, params.ballWeight)
+  const totalDoughWeight = safeBalls * safeWeight
 
   const safeHydration = Math.max(70, Math.min(85, params.hydration))
   const safeSaltPerKg = Math.max(0, Math.min(35, params.saltPerKg))
@@ -109,12 +109,12 @@ function calculateTegliaFromPackage(params: {
   }
 }
 
-export function TegliaRomanaCalculator({
+export function TondaRomanaCalculator({
   onSaveRecipe,
   onOpenRecipes,
-}: TegliaRomanaCalculatorProps) {
-  const [trays, setTrays] = useState(1)
-  const [doughWeightPerTray, setDoughWeightPerTray] = useState(600)
+}: TondaRomanaCalculatorProps) {
+  const [balls, setBalls] = useState(4)
+  const [ballWeight, setBallWeight] = useState(220)
   const [hydration, setHydration] = useState(70)
   const [maturationHours, setMaturationHours] = useState<MaturationHours>(48)
   const [saltPerKg, setSaltPerKg] = useState(25)
@@ -127,20 +127,20 @@ export function TegliaRomanaCalculator({
 
   const results = useMemo(
     () =>
-      calculateTegliaFromPackage({
-        trays,
-        doughWeightPerTray,
+      calculateTondaFromPackage({
+        balls,
+        ballWeight,
         hydration,
         maturationHours,
         saltPerKg,
         oilPerKg,
       }),
-    [trays, doughWeightPerTray, hydration, maturationHours, saltPerKg, oilPerKg],
+    [balls, ballWeight, hydration, maturationHours, saltPerKg, oilPerKg],
   )
 
   const activeYeastAmount =
     yeastType === 'fresh' ? results.freshYeastGrams : results.dryYeastGrams
-  const activePanPreset = PAN_PRESETS.find((p) => p.weightGrams === doughWeightPerTray)
+  const activeBallPreset = BALL_PRESETS.find((p) => p.weightGrams === ballWeight)
 
   const handleSaveToRecipes = async () => {
     setIsSaving(true)
@@ -148,13 +148,13 @@ export function TegliaRomanaCalculator({
 
     try {
       const yeastLabel = yeastType === 'fresh' ? 'Drożdże świeże' : 'Drożdże instant (suche)'
-      const trayLabel = trays === 1 ? 'blacha' : trays < 5 ? 'blachy' : 'blach'
-      const recipeTitle = `Teglia alla Romana (${trays} ${trayLabel} × ${doughWeightPerTray}g, ${maturationHours}h)`
+      const ballLabel = balls === 1 ? 'kulka' : balls < 5 ? 'kulki' : 'kulek'
+      const recipeTitle = `Tonda alla Romana (${balls} ${ballLabel} × ${ballWeight}g, ${maturationHours}h)`
       const recipeDescription = `Proporcje wg opakowania mieszanki (białko 13g/100g): hydratacja ${hydration}%, dojrzewanie ${maturationHours}h w 4–6°C${maturationHours === 48 ? ' (szczyt fermentacji)' : ''}, drożdże świeże ${results.freshYeastPerKg}g/kg.`
 
       const ingredients = [
         {
-          name: 'Mieszanka / mąka do Teglia alla Romana (13g białka)',
+          name: 'Mieszanka / mąka do Tonda alla Romana (13g białka)',
           amount: results.flourGrams,
           unit: 'g',
           category: 'Suche',
@@ -218,17 +218,17 @@ export function TegliaRomanaCalculator({
         },
         {
           step_number: results.saltGrams > 0 || results.oilGrams > 0 ? 5 : 4,
-          instruction: `Podziel ciasto na ${trays} ${trayLabel} po ${doughWeightPerTray}g, uformuj kulki (panetti) i zostaw do wyrośnięcia na minimum 3 godziny w temperaturze 20°C.`,
+          instruction: `Podziel ciasto na ${balls} ${ballLabel} po ${ballWeight}g, uformuj gładkie kulki (panetti) i zostaw do wyrośnięcia na minimum 3 godziny w temperaturze 20°C.`,
           step_ingredients: [],
           timer_seconds: 10800,
-          tip: 'Przed rozciąganiem ciasto powinno być miękkie, napowietrzone i mieć temperaturę pokojową.',
+          tip: 'Przed formowaniem kulki powinny osiągnąć temperaturę pokojową i być miękkie.',
         },
         {
           step_number: results.saltGrams > 0 || results.oilGrams > 0 ? 6 : 5,
-          instruction: 'Delikatnie rozprowadź ciasto na naoliwionej blasze, nie wygniatając pęcherzyków powietrza. Piecz w temperaturze 380–400°C (wg opakowania) lub na maksimum domowego piekarnika z kamieniem/stalą.',
+          instruction: 'Rozwałkuj lub cienko rozciągnij kulki na okrągłe placki Tonda alla Romana (na podsypce z mąki lub semoliny). Nałóż sos i dodatki, piecz w temperaturze 380–400°C (wg opakowania) na mocno nagrzanym kamieniu lub stali.',
           step_ingredients: [],
-          timer_seconds: 480,
-          tip: 'W piecu 380–400°C wypiek jest błyskawiczny; w domowym piekarniku (250–275°C) podpiecz najpierw sam spód z sosem, potem dodaj dodatki.',
+          timer_seconds: 180,
+          tip: 'W piecu 380–400°C cienka rzymska Tonda jest gotowa w 2–3 minuty, z równomiernie chrupiącym spodem.',
         },
       ]
 
@@ -236,10 +236,10 @@ export function TegliaRomanaCalculator({
         title: recipeTitle,
         description: recipeDescription,
         category: 'Pizza',
-        tags: ['Pizza', 'Teglia Romana', `${hydration}% hydratacja`, `${maturationHours}h`],
-        servings: trays,
+        tags: ['Pizza', 'Tonda Romana', `${hydration}% hydratacja`, `${maturationHours}h`],
+        servings: balls,
         prep_time_minutes: 40,
-        cook_time_minutes: 10,
+        cook_time_minutes: 3,
         ingredients,
         steps,
         source_platform: 'manual',
@@ -267,7 +267,7 @@ export function TegliaRomanaCalculator({
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-bold text-stone-900 dark:text-stone-50">
-              Pizza in Teglia alla Romana
+              Pizza Tonda alla Romana
             </h2>
             <p className="text-xs text-stone-600 dark:text-stone-300">
               Dedykowany kalkulator oparty na zaleceniach producenta: min. 70% hydratacji, drożdże świeże 2 / 1,5 / 1 g/kg dla 24 / 48 / 72 h.
@@ -286,20 +286,20 @@ export function TegliaRomanaCalculator({
 
       {/* Parametry */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        {/* Karta 1: Blachy i waga */}
+        {/* Karta 1: Kulki i waga */}
         <GlassCard variant="default" padding="md" className="space-y-4">
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-stone-900 dark:text-stone-100">
-            <span>🍞</span> Blachy i masa ciasta
+            <span>🍕</span> Kulki i wielkość
           </h3>
 
-          {/* Liczba blach */}
+          {/* Liczba kulek */}
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs font-medium">
-              <label htmlFor="teglia-trays" className="text-stone-600 dark:text-stone-300">
-                Liczba blach / porcji
+              <label htmlFor="tonda-balls" className="text-stone-600 dark:text-stone-300">
+                Liczba porcji (kulek)
               </label>
               <span className="font-bold text-amber-700 tabular-nums dark:text-amber-300">
-                {trays} {trays === 1 ? 'blacha' : trays < 5 ? 'blachy' : 'blach'}
+                {balls} {balls === 1 ? 'kulka' : balls < 5 ? 'kulki' : 'kulek'}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -307,29 +307,29 @@ export function TegliaRomanaCalculator({
                 type="button"
                 variant="secondary"
                 size="sm"
-                aria-label="Odejmij blachę"
-                disabled={trays <= 1}
-                onClick={() => setTrays((prev) => Math.max(1, prev - 1))}
+                aria-label="Odejmij kulkę"
+                disabled={balls <= 1}
+                onClick={() => setBalls((prev) => Math.max(1, prev - 1))}
                 className="size-9 shrink-0 px-0"
               >
                 <Minus className="size-3.5" />
               </GlassButton>
               <input
-                id="teglia-trays"
+                id="tonda-balls"
                 type="range"
                 min={1}
-                max={10}
+                max={20}
                 step={1}
-                value={trays}
-                onChange={(e) => setTrays(Number(e.target.value))}
+                value={balls}
+                onChange={(e) => setBalls(Number(e.target.value))}
                 className="w-full cursor-pointer accent-amber-500"
               />
               <GlassButton
                 type="button"
                 variant="secondary"
                 size="sm"
-                aria-label="Dodaj blachę"
-                onClick={() => setTrays((prev) => Math.min(10, prev + 1))}
+                aria-label="Dodaj kulkę"
+                onClick={() => setBalls((prev) => Math.min(20, prev + 1))}
                 className="size-9 shrink-0 px-0"
               >
                 <Plus className="size-3.5" />
@@ -337,19 +337,19 @@ export function TegliaRomanaCalculator({
             </div>
           </div>
 
-          {/* Format blachy */}
+          {/* Szybki wybór wagi kulki */}
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-stone-600 dark:text-stone-300">
-              Format blachy
+              Rozmiar Tondy
             </span>
             <div className="grid grid-cols-3 gap-1.5">
-              {PAN_PRESETS.map((pan) => {
-                const isActive = doughWeightPerTray === pan.weightGrams
+              {BALL_PRESETS.map((preset) => {
+                const isActive = ballWeight === preset.weightGrams
                 return (
                   <button
-                    key={pan.id}
+                    key={preset.id}
                     type="button"
-                    onClick={() => setDoughWeightPerTray(pan.weightGrams)}
+                    onClick={() => setBallWeight(preset.weightGrams)}
                     className={cn(
                       'cursor-pointer rounded-xl border px-2 py-1.5 text-center transition-all',
                       isActive
@@ -357,39 +357,39 @@ export function TegliaRomanaCalculator({
                         : 'border-stone-900/10 bg-white/50 text-stone-700 hover:bg-white/80 dark:border-white/10 dark:bg-zinc-900/50 dark:text-stone-300',
                     )}
                   >
-                    <div className="text-[11px] font-bold">{pan.dimensions}</div>
-                    <div className="text-[10px] opacity-75 tabular-nums">{pan.weightGrams} g</div>
+                    <div className="text-[11px] font-bold tabular-nums">{preset.weightGrams} g</div>
+                    <div className="text-[10px] opacity-75">{preset.sizeHint}</div>
                   </button>
                 )
               })}
             </div>
           </div>
 
-          {/* Waga porcji */}
+          {/* Waga kulki */}
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs font-medium">
-              <label htmlFor="teglia-weight" className="text-stone-600 dark:text-stone-300">
-                Waga na blachę
+              <label htmlFor="tonda-weight" className="text-stone-600 dark:text-stone-300">
+                Waga jednej kulki
               </label>
               <span className="font-bold text-amber-700 tabular-nums dark:text-amber-300">
-                {doughWeightPerTray} g
+                {ballWeight} g
               </span>
             </div>
             <input
-              id="teglia-weight"
+              id="tonda-weight"
               type="range"
-              min={300}
-              max={1200}
-              step={25}
-              value={doughWeightPerTray}
-              onChange={(e) => setDoughWeightPerTray(Number(e.target.value))}
+              min={150}
+              max={350}
+              step={5}
+              value={ballWeight}
+              onChange={(e) => setBallWeight(Number(e.target.value))}
               className="w-full cursor-pointer accent-amber-500"
             />
           </div>
 
           <div className="flex items-center justify-between border-t border-stone-200/60 pt-2 text-xs dark:border-white/10">
             <span className="text-stone-500">
-              Łączna masa ciasta{activePanPreset ? ` (${activePanPreset.label})` : ''}:
+              Łączna masa ciasta{activeBallPreset ? ` (${activeBallPreset.label})` : ''}:
             </span>
             <span className="font-black text-stone-900 tabular-nums dark:text-stone-50">
               {results.totalDoughWeight} g
@@ -406,7 +406,7 @@ export function TegliaRomanaCalculator({
           {/* Hydratacja (min 70% wg opakowania) */}
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs font-medium">
-              <label htmlFor="teglia-hydration" className="text-stone-600 dark:text-stone-300">
+              <label htmlFor="tonda-hydration" className="text-stone-600 dark:text-stone-300">
                 Hydratacja (min. 70%)
               </label>
               <span className="font-bold text-sky-700 tabular-nums dark:text-sky-300">
@@ -414,7 +414,7 @@ export function TegliaRomanaCalculator({
               </span>
             </div>
             <input
-              id="teglia-hydration"
+              id="tonda-hydration"
               type="range"
               min={70}
               max={85}
@@ -433,7 +433,7 @@ export function TegliaRomanaCalculator({
           {/* Sól */}
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs font-medium">
-              <label htmlFor="teglia-salt" className="text-stone-600 dark:text-stone-300">
+              <label htmlFor="tonda-salt" className="text-stone-600 dark:text-stone-300">
                 Sól na 1 kg mieszanki
               </label>
               <span className="font-bold text-stone-700 tabular-nums dark:text-stone-300">
@@ -441,7 +441,7 @@ export function TegliaRomanaCalculator({
               </span>
             </div>
             <input
-              id="teglia-salt"
+              id="tonda-salt"
               type="range"
               min={0}
               max={35}
@@ -458,7 +458,7 @@ export function TegliaRomanaCalculator({
           {/* Oliwa */}
           <div className="space-y-1.5">
             <div className="flex justify-between text-xs font-medium">
-              <label htmlFor="teglia-oil" className="text-stone-600 dark:text-stone-300">
+              <label htmlFor="tonda-oil" className="text-stone-600 dark:text-stone-300">
                 Oliwa na 1 kg mieszanki
               </label>
               <span className="font-bold text-emerald-700 tabular-nums dark:text-emerald-300">
@@ -466,7 +466,7 @@ export function TegliaRomanaCalculator({
               </span>
             </div>
             <input
-              id="teglia-oil"
+              id="tonda-oil"
               type="range"
               min={0}
               max={40}
@@ -557,7 +557,7 @@ export function TegliaRomanaCalculator({
       <GlassCard variant="elevated" padding="lg" className="border-amber-500/30">
         <div className="border-b border-stone-200/60 pb-4 dark:border-white/10">
           <span className="text-xs font-semibold tracking-wider text-amber-700 uppercase dark:text-amber-400">
-            Teglia alla Romana · {trays} {trays === 1 ? 'blacha' : trays < 5 ? 'blachy' : 'blach'} ({results.totalDoughWeight}g ciasta)
+            Tonda alla Romana · {balls} {balls === 1 ? 'kulka' : balls < 5 ? 'kulki' : 'kulek'} ({results.totalDoughWeight}g ciasta)
           </span>
           <h3 className="mt-0.5 text-lg font-bold text-stone-900 dark:text-stone-50">
             Składniki do odmierzenia (wg opakowania)
@@ -630,7 +630,7 @@ export function TegliaRomanaCalculator({
             <div className="flex flex-col justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/15 p-3 text-sm text-emerald-900 sm:flex-row sm:items-center dark:text-emerald-200">
               <div className="flex items-center gap-2">
                 <Check className="size-4.5 shrink-0 text-emerald-600" />
-                <span>Przepis Teglia alla Romana został zapisany!</span>
+                <span>Przepis Tonda alla Romana został zapisany!</span>
               </div>
               {onOpenRecipes && (
                 <button
@@ -689,7 +689,7 @@ export function TegliaRomanaCalculator({
             <div className="text-xs">
               <p className="font-bold text-stone-900 dark:text-stone-50">Wypiek</p>
               <p className="text-stone-600 dark:text-stone-300">
-                380–400°C (wg opakowania). W domowym piekarniku nagrzej kamień/stal na maksimum (250–275°C).
+                380–400°C (wg opakowania). Cienka, chrupiąca okrągła Tonda alla Romana pieczona na nagrzanym kamieniu lub stali.
               </p>
             </div>
           </div>

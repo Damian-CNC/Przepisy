@@ -17,9 +17,9 @@ import type { RecipeInsert, RecipeRow } from '../../lib/supabase'
 import type { PizzaStyleId } from './pizzaPresets'
 import { PIZZA_PRESETS } from './pizzaPresets'
 import { calculatePizzaRecipe } from './pizzaMath'
-import { TegliaRomanaCalculator } from './TegliaRomanaCalculator'
+import { TondaRomanaCalculator } from './TondaRomanaCalculator'
 
-export type PizzaSubView = 'calculator' | 'teglia' | 'recipes'
+export type PizzaSubView = 'calculator' | 'tonda' | 'recipes'
 
 export interface PizzaCalculatorViewProps {
   onSaveRecipe: (payload: RecipeInsert) => Promise<unknown>
@@ -239,13 +239,13 @@ export function PizzaCalculatorView({
         </div>
       </div>
 
-      {/* 3 Opcje u góry: 1. Kalkulator, 2. Teglia Romana, 3. Przepisy (Liquid Glass kapsuła z płynnym wskaźnikiem) */}
+      {/* 3 Opcje u góry: 1. Kalkulator, 2. Tonda Romana, 3. Przepisy (Liquid Glass kapsuła z płynnym wskaźnikiem) */}
       <div className="liquid-glass relative grid grid-cols-3 items-center p-1 rounded-full max-w-md mx-auto w-full">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-y-1 left-1 w-[calc(33.333%-0.17rem)] transition-transform duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform motion-reduce:transition-none"
           style={{
-            transform: `translate3d(${subView === 'teglia' ? '100%' : subView === 'recipes' ? '200%' : '0%'}, 0, 0)`,
+            transform: `translate3d(${subView === 'tonda' ? '100%' : subView === 'recipes' ? '200%' : '0%'}, 0, 0)`,
           }}
         >
           <div className="size-full rounded-full bg-amber-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_2px_8px_rgba(245,158,11,0.3)]" />
@@ -264,15 +264,15 @@ export function PizzaCalculatorView({
         </button>
         <button
           type="button"
-          onClick={() => setSubView('teglia')}
+          onClick={() => setSubView('tonda')}
           className={cn(
             'relative z-10 py-1.5 px-2 text-xs sm:text-sm font-semibold rounded-full transition-colors duration-200 cursor-pointer text-center truncate',
-            subView === 'teglia'
+            subView === 'tonda'
               ? 'text-white dark:text-stone-950 font-bold'
               : 'text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100',
           )}
         >
-          Teglia Romana
+          Tonda Romana
         </button>
         <button
           type="button"
@@ -288,9 +288,9 @@ export function PizzaCalculatorView({
         </button>
       </div>
 
-      {/* WIDOK: PODKALKULATOR TEGLIA ALLA ROMANA (WG OPAKOWANIA) */}
-      {subView === 'teglia' ? (
-        <TegliaRomanaCalculator
+      {/* WIDOK: PODKALKULATOR TONDA ALLA ROMANA (WG OPAKOWANIA) */}
+      {subView === 'tonda' ? (
+        <TondaRomanaCalculator
           onSaveRecipe={onSaveRecipe}
           onOpenRecipes={() => setSubView('recipes')}
         />

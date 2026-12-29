@@ -196,7 +196,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavigationTab>('recipes')
   const [hasVisitedPizza, setHasVisitedPizza] = useState(false)
   const [hasVisitedTinctures, setHasVisitedTinctures] = useState(false)
-  const [pizzaSubView, setPizzaSubView] = useState<'calculator' | 'teglia' | 'recipes'>('calculator')
+  const [pizzaSubView, setPizzaSubView] = useState<'calculator' | 'tonda' | 'recipes'>('calculator')
   const [tinctureSubView, setTinctureSubView] = useState<'calculator' | 'recipes'>('calculator')
 
   // Prefetch głównych podwidoków w czasie bezczynności przeglądarki
