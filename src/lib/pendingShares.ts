@@ -1,10 +1,43 @@
 import { supabase, isSupabaseConfigured } from './supabase'
+import { extractValidHttpUrl } from './shareTarget'
 
 export interface PendingSharePayload {
   id: string
   url: string
   rawText: string
   sourcePlatform: string
+}
+
+function normalizePendingShareRow(row: {
+  id: string
+  url?: string | null
+  raw_text?: string | null
+  source_platform?: string | null
+}): PendingSharePayload | null {
+  const rawUrlField = (row.url ?? '').trim()
+  const rawTextField = (row.raw_text ?? '').trim()
+
+  const extracted =
+    extractValidHttpUrl(rawUrlField) ?? extractValidHttpUrl(rawTextField)
+
+  const cleanUrl = extracted?.url ?? ''
+  const remainingText = extracted
+    ? rawTextField
+        .replace(extracted.rawMatch, '')
+        .replace(extracted.url, '')
+        .trim()
+    : rawTextField
+
+  if (!cleanUrl && !remainingText) {
+    return null
+  }
+
+  return {
+    id: row.id,
+    url: cleanUrl,
+    rawText: remainingText,
+    sourcePlatform: row.source_platform || (cleanUrl.toLowerCase().includes('tiktok.com') ? 'tiktok' : 'instagram'),
+  }
 }
 
 /**
@@ -40,12 +73,7 @@ export async function fetchAndConsumePendingShare(): Promise<PendingSharePayload
       })
       .eq('id', share.id)
 
-    return {
-      id: share.id,
-      url: share.url || '',
-      rawText: share.raw_text || '',
-      sourcePlatform: share.source_platform || 'instagram',
-    }
+    return normalizePendingShareRow(share)
   } catch {
     return null
   }
@@ -71,20 +99,28 @@ export function subscribeToPendingShares(
         async (change) => {
           const row = change.new as {
             id?: string
-            url?: string
-            raw_text?: string
-            source_platform?: string
+            url?: string | null
+            raw_text?: string | null
+            source_platform?: string | null
             consumed?: boolean
             created_at?: string
           }
 
-          if (!row || !row.id || !row.url || row.consumed) return
+          if (!row || !row.id || row.consumed) return
 
           // Sprawdzamy, czy link nie jest przedawniony
           if (row.created_at) {
             const ageMs = Date.now() - new Date(row.created_at).getTime()
             if (ageMs > 3 * 60 * 1000) return
           }
+
+          const normalized = normalizePendingShareRow({
+            id: row.id,
+            url: row.url,
+            raw_text: row.raw_text,
+            source_platform: row.source_platform,
+          })
+          if (!normalized) return
 
           // Oznaczamy jako skonsumowane
           await supabase
@@ -95,12 +131,7 @@ export function subscribeToPendingShares(
             })
             .eq('id', row.id)
 
-          onNewShare({
-            id: row.id,
-            url: row.url,
-            rawText: row.raw_text || '',
-            sourcePlatform: row.source_platform || 'instagram',
-          })
+          onNewShare(normalized)
         },
       )
       .subscribe()

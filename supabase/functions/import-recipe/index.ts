@@ -325,10 +325,87 @@ Deno.serve(async (req: Request) => {
         lowerUrl.includes("facebook.com") ||
         lowerUrl.includes("fb.watch") ||
         lowerUrl.includes("fb.me");
+      const isTikTok = lowerUrl.includes("tiktok.com");
       const apifyToken = Deno.env.get("APIFY_API_TOKEN");
 
+      // 0. Szybka ścieżka dla TikToka przez publiczne API oEmbed (z rozwiązaniem krótkich linków vm/vt)
+      if (isTikTok) {
+        const tiktokStart = Date.now();
+        try {
+          let canonicalTikTokUrl = rawUrl;
+          if (
+            lowerUrl.includes("vm.tiktok.com") ||
+            lowerUrl.includes("vt.tiktok.com") ||
+            lowerUrl.includes("/t/")
+          ) {
+            try {
+              const resolveRes = await withTimeout(
+                (signal) =>
+                  fetch(rawUrl, {
+                    method: "GET",
+                    redirect: "follow",
+                    headers: {
+                      "User-Agent":
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                    },
+                    signal,
+                  }),
+                5000,
+                "tiktok_resolve",
+              );
+              if (resolveRes.url && resolveRes.url.includes("tiktok.com")) {
+                canonicalTikTokUrl = resolveRes.url.split("?")[0];
+              }
+              try {
+                await resolveRes.body?.cancel();
+              } catch {
+                // Ignoruj błąd zamykania strumienia
+              }
+            } catch {
+              // Jeśli rozwiązanie krótkiego linku nie powiodło się, próbuj oEmbed z oryginalnym URL
+            }
+          }
+
+          const oembedRes = await withTimeout(
+            (signal) =>
+              fetch(
+                `https://www.tiktok.com/oembed?url=${encodeURIComponent(canonicalTikTokUrl)}`,
+                {
+                  headers: { Accept: "application/json" },
+                  signal,
+                },
+              ),
+            5000,
+            "tiktok_oembed",
+          );
+
+          if (oembedRes.ok) {
+            const oembed = (await oembedRes.json()) as {
+              title?: string;
+              author_name?: string;
+              thumbnail_url?: string;
+            };
+            const caption = typeof oembed.title === "string" ? oembed.title.trim() : "";
+            const author = typeof oembed.author_name === "string" ? oembed.author_name.trim() : "";
+            if (caption && !isLoginWallOrAuthBlock(caption)) {
+              fetchedContent = `OPIS FILMU TIKTOK${author ? ` (${author})` : ""}:\n${caption}`;
+            }
+            if (typeof oembed.thumbnail_url === "string" && oembed.thumbnail_url.trim()) {
+              extractedImageUrl = oembed.thumbnail_url.trim();
+            }
+          }
+        } catch (err) {
+          console.warn(
+            "[recipe-import] TikTok oEmbed error:",
+            err instanceof Error ? err.message : "unknown",
+          );
+        } finally {
+          logStageTiming("tiktok_oembed", tiktokStart);
+        }
+      }
+
       // 1. Szybka ścieżka dla Instagrama i Facebooka przez Apify (bez uruchamiania Jina/HTML)
-      if (isInstagram || isFacebook) {
+      if (!fetchedContent && (isInstagram || isFacebook)) {
         let apifyTimedOut = false;
         if (apifyToken) {
           const apifyStart = Date.now();
@@ -523,7 +600,7 @@ Deno.serve(async (req: Request) => {
             { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } },
           );
         }
-      } else {
+      } else if (!fetchedContent) {
         // 2. Zwykłe strony WWW: równoległe pobieranie Jina Reader i bezpośredniego HTML
         const fetchJina = async (): Promise<SourceFetchOutcome> => {
           const jinaStart = Date.now();

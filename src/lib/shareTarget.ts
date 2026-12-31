@@ -16,7 +16,7 @@ const TRAILING_PUNCTUATION_REGEX = /[.,)!?'">]+$/
 
 let inMemoryPendingShare: StoredPendingShare | null = null
 
-function extractValidHttpUrl(source: string): { url: string; rawMatch: string } | null {
+export function extractValidHttpUrl(source: string): { url: string; rawMatch: string } | null {
   if (!source.trim()) return null
 
   const matches = source.matchAll(URL_IN_TEXT_REGEX)
@@ -57,9 +57,9 @@ export function parseShareTargetParams(search: string): SharedImportPayload | nu
 
   const params = new URLSearchParams(search)
   const importUrl = (params.get('importUrl') ?? '').trim()
-  const sharedUrl = (params.get('shared_url') ?? '').trim()
-  const sharedText = (params.get('shared_text') ?? '').trim()
-  const sharedTitle = (params.get('shared_title') ?? '').trim()
+  const sharedUrl = (params.get('shared_url') ?? params.get('url') ?? '').trim()
+  const sharedText = (params.get('shared_text') ?? params.get('text') ?? '').trim()
+  const sharedTitle = (params.get('shared_title') ?? params.get('title') ?? '').trim()
 
   if (!importUrl && !sharedUrl && !sharedText && !sharedTitle) {
     return null

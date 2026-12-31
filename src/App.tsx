@@ -237,6 +237,8 @@ export function App() {
         const cleanUrl = `${window.location.pathname}${window.location.hash.split('?')[0]}`
         window.history.replaceState({}, document.title, cleanUrl)
         if (user && !isAuthLoading) {
+          consumePendingSharePayload()
+          setPendingShareNotice(null)
           setActiveShareImport({
             url: parsedShare.url,
             rawText: parsedShare.rawText,
@@ -250,7 +252,7 @@ export function App() {
       // 2. Sprawdź kolejkę bezobsługową w Supabase (gdy Skrót iOS dodał link do bazy)
       if (user && !isAuthLoading && !isImportModalOpen) {
         const pendingShare = await fetchAndConsumePendingShare()
-        if (pendingShare && pendingShare.url) {
+        if (pendingShare && (pendingShare.url || pendingShare.rawText)) {
           setActiveShareImport({
             url: pendingShare.url,
             rawText: pendingShare.rawText,
@@ -290,7 +292,7 @@ export function App() {
     if (!user || isAuthLoading) return
 
     const unsubscribe = subscribeToPendingShares((share) => {
-      if (share.url) {
+      if (share.url || share.rawText) {
         setActiveShareImport({
           url: share.url,
           rawText: share.rawText,
