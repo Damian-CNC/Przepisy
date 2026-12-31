@@ -1,16 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Check,
   Copy,
   ExternalLink,
   Link2,
   LogOut,
   Mail,
+  Pencil,
   Plus,
   Share2,
   Smartphone,
   Sparkles,
+  Users,
 } from 'lucide-react'
-import { GlassButton, GlassCard, GlassModal, GlassPill } from '../ui'
+import { GlassButton, GlassCard, GlassModal, GlassPill, cn } from '../ui'
+
+export interface RecipeAuthorSummary {
+  key: string
+  label: string
+  isCurrentUser: boolean
+  recipeCount: number
+}
 
 export interface SettingsModalProps {
   isOpen: boolean
@@ -18,6 +28,11 @@ export interface SettingsModalProps {
   userEmail: string | null | undefined
   isSigningOut: boolean
   onSignOut: () => Promise<void> | void
+  authors?: RecipeAuthorSummary[]
+  hiddenAuthorKeys?: string[]
+  onToggleAuthor?: (authorKey: string) => void
+  onRenameAuthor?: (authorKey: string, alias: string) => void
+  onResetHiddenAuthors?: () => void
 }
 
 function resolveAppBaseUrl(): string {
@@ -60,9 +75,16 @@ export function SettingsModal({
   userEmail,
   isSigningOut,
   onSignOut,
+  authors = [],
+  hiddenAuthorKeys = [],
+  onToggleAuthor,
+  onRenameAuthor,
+  onResetHiddenAuthors,
 }: SettingsModalProps) {
   const [copiedType, setCopiedType] = useState<'standard' | 'chrome' | 'queueUrl' | 'anonKey' | null>(null)
   const [statusAnnouncement, setStatusAnnouncement] = useState('')
+  const [editingAuthorKey, setEditingAuthorKey] = useState<string | null>(null)
+  const [editingAlias, setEditingAlias] = useState('')
 
   const copyTimerRef = useRef<number | null>(null)
   const lastAnnouncementRef = useRef('')
@@ -203,7 +225,145 @@ export function SettingsModal({
           </div>
         </GlassCard>
 
-        {/* Sekcja 2: Skrót iOS (Shortcuts) */}
+        {/* Sekcja 2: Czyje przepisy wyświetlać */}
+        {authors.length > 0 && onToggleAuthor && (
+          <GlassCard variant="default" padding="md">
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex size-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                    <Users className="size-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold text-stone-900 dark:text-stone-50">
+                      Czyje przepisy wyświetlać
+                    </p>
+                    <p className="text-xs text-stone-600 dark:text-stone-300">
+                      Wyłącz wybrane osoby, aby ukryć ich przepisy na liście i w kalkulatorach.
+                    </p>
+                  </div>
+                </div>
+
+                {hiddenAuthorKeys.length > 0 && onResetHiddenAuthors && (
+                  <button
+                    type="button"
+                    onClick={onResetHiddenAuthors}
+                    className="cursor-pointer text-xs font-semibold text-amber-700 underline hover:no-underline dark:text-amber-300"
+                  >
+                    Pokaż wszystkich
+                  </button>
+                )}
+              </div>
+
+              <ul className="divide-y divide-stone-900/10 dark:divide-white/10">
+                {authors.map((author) => {
+                  const isVisible = !hiddenAuthorKeys.includes(author.key)
+                  const isEditingThis = editingAuthorKey === author.key
+                  const recipeCountLabel =
+                    author.recipeCount === 1
+                      ? '1 przepis'
+                      : author.recipeCount < 5
+                        ? `${author.recipeCount} przepisy`
+                        : `${author.recipeCount} przepisów`
+
+                  return (
+                    <li
+                      key={author.key}
+                      className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0"
+                    >
+                      <div className="min-w-0 flex-1">
+                        {isEditingThis ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault()
+                              onRenameAuthor?.(author.key, editingAlias)
+                              setEditingAuthorKey(null)
+                            }}
+                            className="flex items-center gap-1.5"
+                          >
+                            <input
+                              type="text"
+                              value={editingAlias}
+                              onChange={(e) => setEditingAlias(e.target.value)}
+                              placeholder="Wpisz nazwę osoby..."
+                              autoFocus
+                              className="w-full max-w-[190px] rounded-lg border border-amber-500/40 bg-white/80 px-2.5 py-1 text-sm text-stone-900 focus:outline-none dark:bg-zinc-900/80 dark:text-stone-100"
+                            />
+                            <button
+                              type="submit"
+                              aria-label="Zapisz nazwę osoby"
+                              className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-amber-500 text-white dark:text-zinc-950"
+                            >
+                              <Check className="size-3.5" />
+                            </button>
+                          </form>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                'truncate text-sm font-semibold',
+                                isVisible
+                                  ? 'text-stone-900 dark:text-stone-50'
+                                  : 'text-stone-400 line-through dark:text-stone-500',
+                              )}
+                            >
+                              {author.label}
+                            </span>
+                            {author.isCurrentUser && (
+                              <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                Ty
+                              </span>
+                            )}
+                            {onRenameAuthor && !author.isCurrentUser && (
+                              <button
+                                type="button"
+                                aria-label={`Zmień nazwę dla ${author.label}`}
+                                onClick={() => {
+                                  setEditingAuthorKey(author.key)
+                                  setEditingAlias(author.label)
+                                }}
+                                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-900/10 hover:text-stone-700 dark:hover:bg-white/10 dark:hover:text-stone-200"
+                              >
+                                <Pencil className="size-3" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <p className="text-xs text-stone-500 tabular-nums dark:text-stone-400">
+                          {recipeCountLabel}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isVisible}
+                        aria-label={`${isVisible ? 'Ukryj' : 'Pokaż'} przepisy użytkownika ${author.label}`}
+                        onClick={() => onToggleAuthor(author.key)}
+                        className={cn(
+                          'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200',
+                          isVisible
+                            ? 'border-amber-500 bg-amber-500'
+                            : 'border-stone-300 bg-stone-200 dark:border-white/15 dark:bg-zinc-800',
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'inline-block size-4.5 rounded-full bg-white shadow-sm transition-transform duration-200',
+                            isVisible ? 'translate-x-5.5' : 'translate-x-0.5',
+                          )}
+                        />
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          </GlassCard>
+        )}
+
+        {/* Sekcja 3: Skrót iOS (Shortcuts) */}
         <section aria-labelledby="ios-shortcut-heading" className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">

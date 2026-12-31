@@ -24,6 +24,12 @@ export function extractRecipeTip(recipe: RecipeRow | null | undefined): string {
   return typeof raw === 'string' ? raw.trim() : ''
 }
 
+export function extractRecipeAuthorEmail(recipe: RecipeRow | null | undefined): string {
+  if (!recipe || !recipe.nutrition || typeof recipe.nutrition !== 'object') return ''
+  const raw = (recipe.nutrition as Record<string, unknown>).author_email
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
 export function buildNutritionWithTip(
   existingNutrition: Record<string, unknown> | null | undefined,
   tip: string | null | undefined,
@@ -1357,8 +1363,25 @@ export async function listRecipes(): Promise<RecipeRow[]> {
 export async function createRecipe(payload: RecipeInsert): Promise<RecipeRow> {
   assertSupabaseReady()
 
+  let stampedNutrition = payload.nutrition
+  try {
+    const { data: authData } = await supabase.auth.getUser()
+    const authUser = authData?.user
+    if (authUser?.email) {
+      const existingNutrition =
+        stampedNutrition && typeof stampedNutrition === 'object' ? { ...stampedNutrition } : {}
+      if (!existingNutrition.author_email) {
+        existingNutrition.author_email = authUser.email
+      }
+      stampedNutrition = existingNutrition
+    }
+  } catch {
+    // Nie blokuj zapisu przepisu przy braku metadanych użytkownika
+  }
+
   const normalizedPayload: RecipeInsert = {
     ...payload,
+    nutrition: stampedNutrition,
     title: payload.title.trim() || 'Nowy przepis',
     tags: payload.tags ?? [],
     ingredients: payload.ingredients ?? [],

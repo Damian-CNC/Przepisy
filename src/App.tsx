@@ -44,6 +44,8 @@ import {
   savePendingSharePayload,
   type SharedImportPayload,
 } from './lib/shareTarget'
+import { extractRecipeAuthorEmail } from './lib/recipesApi'
+import type { RecipeAuthorSummary } from './components/settings/SettingsModal'
 import type { RecipeRow } from './lib/supabase'
 
 const CookingModeView = lazy(() =>
@@ -198,6 +200,28 @@ export function App() {
   const [hasVisitedTinctures, setHasVisitedTinctures] = useState(false)
   const [pizzaSubView, setPizzaSubView] = useState<'calculator' | 'recipes'>('calculator')
   const [tinctureSubView, setTinctureSubView] = useState<'calculator' | 'recipes'>('calculator')
+  const [hiddenAuthorKeys, setHiddenAuthorKeys] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return []
+    try {
+      const raw = window.localStorage.getItem('nasze-przepisy:hidden-authors')
+      const parsed: unknown = raw ? JSON.parse(raw) : []
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  const [authorAliases, setAuthorAliases] = useState<Record<string, string>>(() => {
+    if (typeof window === 'undefined') return {}
+    try {
+      const raw = window.localStorage.getItem('nasze-przepisy:author-aliases')
+      const parsed: unknown = raw ? JSON.parse(raw) : {}
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, string>)
+        : {}
+    } catch {
+      return {}
+    }
+  })
 
   // Prefetch głównych podwidoków w czasie bezczynności przeglądarki
   useEffect(() => {
@@ -348,10 +372,104 @@ export function App() {
     [cookingSession, recipes],
   )
 
+  const authorSummaries = useMemo<RecipeAuthorSummary[]>(() => {
+    const groups = new Map<string, { count: number; email: string }>()
+    for (const recipe of recipes) {
+      const key = recipe.created_by || '__none__'
+      const email = extractRecipeAuthorEmail(recipe)
+      const prev = groups.get(key)
+      if (prev) {
+        prev.count += 1
+        if (!prev.email && email) prev.email = email
+      } else {
+        groups.set(key, { count: 1, email })
+      }
+    }
+
+    const list: RecipeAuthorSummary[] = []
+    let otherIndex = 1
+    for (const [key, info] of groups.entries()) {
+      const isCurrentUser = Boolean(user?.id && key === user.id)
+      const customAlias = authorAliases[key]?.trim()
+      let label: string
+      if (customAlias) {
+        label = customAlias
+      } else if (isCurrentUser) {
+        label = user?.email || info.email || 'Moje konto'
+      } else if (key === '__none__') {
+        label = 'Bez przypisanego autora'
+      } else if (info.email) {
+        label = info.email
+      } else {
+        label = `Osoba #${otherIndex} (${key.slice(0, 4)})`
+        otherIndex += 1
+      }
+
+      list.push({
+        key,
+        label,
+        isCurrentUser,
+        recipeCount: info.count,
+      })
+    }
+
+    return list.sort((a, b) => {
+      if (a.isCurrentUser !== b.isCurrentUser) return a.isCurrentUser ? -1 : 1
+      return b.recipeCount - a.recipeCount
+    })
+  }, [recipes, user, authorAliases])
+
+  const visibleRecipes = useMemo(() => {
+    if (hiddenAuthorKeys.length === 0) return recipes
+    const hiddenSet = new Set(hiddenAuthorKeys)
+    return recipes.filter((recipe) => !hiddenSet.has(recipe.created_by || '__none__'))
+  }, [recipes, hiddenAuthorKeys])
+
+  const handleToggleAuthor = (authorKey: string) => {
+    setHiddenAuthorKeys((prev) => {
+      const next = prev.includes(authorKey)
+        ? prev.filter((k) => k !== authorKey)
+        : [...prev, authorKey]
+      try {
+        window.localStorage.setItem('nasze-przepisy:hidden-authors', JSON.stringify(next))
+      } catch {
+        // Ignoruj błąd zapisu
+      }
+      return next
+    })
+  }
+
+  const handleRenameAuthor = (authorKey: string, alias: string) => {
+    const trimmed = alias.trim()
+    setAuthorAliases((prev) => {
+      const next = { ...prev }
+      if (trimmed) {
+        next[authorKey] = trimmed
+      } else {
+        delete next[authorKey]
+      }
+      try {
+        window.localStorage.setItem('nasze-przepisy:author-aliases', JSON.stringify(next))
+      } catch {
+        // Ignoruj błąd zapisu
+      }
+      return next
+    })
+  }
+
+  const handleResetHiddenAuthors = () => {
+    setHiddenAuthorKeys([])
+    try {
+      window.localStorage.removeItem('nasze-przepisy:hidden-authors')
+    } catch {
+      // Ignoruj błąd zapisu
+    }
+  }
+
   // Przepisy główne (bez pizzy i nalewek, które mają własne zakładki)
   const mainRecipes = useMemo(
-    () => recipes.filter((recipe) => !isPizzaRecipe(recipe) && !isTinctureRecipe(recipe)),
-    [recipes],
+    () => visibleRecipes.filter((recipe) => !isPizzaRecipe(recipe) && !isTinctureRecipe(recipe)),
+    [visibleRecipes],
   )
 
   const filteredRecipes = useMemo(() => {
@@ -567,7 +685,7 @@ export function App() {
                 <RecipeDetailView
                   key={selectedRecipe.id}
                   recipe={selectedRecipe}
-                  allRecipes={recipes}
+                  allRecipes={visibleRecipes}
                   onBack={handleBackFromRecipe}
                   onSelectRecipe={handleNavigateToLinkedRecipe}
                   hasPreviousRecipe={recipeHistory.length > 1}
@@ -596,7 +714,7 @@ export function App() {
                       }
                     >
                       <PizzaCalculatorView
-                        recipes={recipes}
+                        recipes={visibleRecipes}
                         subView={pizzaSubView}
                         onSubViewChange={setPizzaSubView}
                         onSelectRecipe={handleSelectRecipe}
@@ -630,7 +748,7 @@ export function App() {
                       }
                     >
                       <TinctureCalculatorView
-                        recipes={recipes}
+                        recipes={visibleRecipes}
                         subView={tinctureSubView}
                         onSubViewChange={setTinctureSubView}
                         onSelectRecipe={handleSelectRecipe}
@@ -959,6 +1077,11 @@ export function App() {
                   userEmail={user.email}
                   isSigningOut={isSigningOut}
                   onSignOut={handleSignOut}
+                  authors={authorSummaries}
+                  hiddenAuthorKeys={hiddenAuthorKeys}
+                  onToggleAuthor={handleToggleAuthor}
+                  onRenameAuthor={handleRenameAuthor}
+                  onResetHiddenAuthors={handleResetHiddenAuthors}
                 />
               </Suspense>
             )}
