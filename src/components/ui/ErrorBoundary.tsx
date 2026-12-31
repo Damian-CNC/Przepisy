@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertCircle, RefreshCw, RotateCcw } from 'lucide-react'
+import { isChunkLoadError } from '../../lib/lazyWithRetry'
 import { AmbientBackground } from './AmbientBackground'
 import { GlassButton } from './GlassButton'
 import { GlassCard } from './GlassCard'
@@ -32,11 +33,17 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   private handleReload = () => {
+    try {
+      window.sessionStorage.removeItem('nasze-przepisy:chunk-reload-attempted')
+    } catch {
+      // Ignoruj błąd sessionStorage
+    }
     window.location.reload()
   }
 
   public render() {
     if (this.state.hasError) {
+      const isChunkErr = isChunkLoadError(this.state.error)
       return (
         <div className="relative isolate flex min-h-dvh flex-col items-center justify-center bg-[#fbf8f3] px-4 text-stone-900 dark:bg-zinc-950 dark:text-stone-50">
           <AmbientBackground />
@@ -48,11 +55,12 @@ export class ErrorBoundary extends Component<Props, State> {
 
               <div className="space-y-2">
                 <h1 className="text-xl font-semibold tracking-tight text-stone-900 dark:text-stone-50">
-                  Coś poszło nie tak
+                  {isChunkErr ? 'Dostępna nowa wersja aplikacji' : 'Coś poszło nie tak'}
                 </h1>
                 <p className="text-sm leading-relaxed text-stone-600 dark:text-stone-300">
-                  Wystąpił nieoczekiwany problem z wyświetleniem tego widoku. Twoje dane i przepisy
-                  w bazie są bezpieczne.
+                  {isChunkErr
+                    ? 'Aplikacja została zaktualizowana. Kliknij „Odśwież”, aby pobrać najnowszą wersję widoku. Twoje dane i przepisy są bezpieczne.'
+                    : 'Wystąpił nieoczekiwany problem z wyświetleniem tego widoku. Twoje dane i przepisy w bazie są bezpieczne.'}
                 </p>
                 {this.state.error?.message && (
                   <p className="rounded-lg bg-stone-900/5 p-2 text-xs font-mono text-stone-700 dark:bg-white/5 dark:text-stone-300">

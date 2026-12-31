@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
 import { MotionConfig } from 'framer-motion'
 import {
   AlertCircle,
@@ -32,6 +32,7 @@ import { useAuth } from './hooks/useAuth'
 import { useRecipes } from './hooks/useRecipes'
 import { useWakeLock } from './hooks/useWakeLock'
 import { checkAndApplyPwaUpdate } from './lib/pwaUpdate'
+import { lazyWithRetry } from './lib/lazyWithRetry'
 import {
   fetchAndConsumePendingShare,
   subscribeToPendingShares,
@@ -48,43 +49,43 @@ import { extractRecipeAuthorEmail } from './lib/recipesApi'
 import type { RecipeAuthorSummary } from './components/settings/SettingsModal'
 import type { RecipeRow } from './lib/supabase'
 
-const CookingModeView = lazy(() =>
+const CookingModeView = lazyWithRetry(() =>
   import('./components/cooking/CookingModeView').then((mod) => ({
     default: mod.CookingModeView,
   })),
 )
 
-const AuthScreen = lazy(() =>
+const AuthScreen = lazyWithRetry(() =>
   import('./components/auth/AuthScreen').then((mod) => ({
     default: mod.AuthScreen,
   })),
 )
 
-const RecipeDetailView = lazy(() =>
+const RecipeDetailView = lazyWithRetry(() =>
   import('./components/recipes/RecipeDetailView').then((mod) => ({
     default: mod.RecipeDetailView,
   })),
 )
 
-const SmartImportModal = lazy(() =>
+const SmartImportModal = lazyWithRetry(() =>
   import('./components/recipes/SmartImportModal').then((mod) => ({
     default: mod.SmartImportModal,
   })),
 )
 
-const SettingsModal = lazy(() =>
+const SettingsModal = lazyWithRetry(() =>
   import('./components/settings/SettingsModal').then((mod) => ({
     default: mod.SettingsModal,
   })),
 )
 
-const PizzaCalculatorView = lazy(() =>
+const PizzaCalculatorView = lazyWithRetry(() =>
   import('./components/pizza/PizzaCalculatorView').then((mod) => ({
     default: mod.PizzaCalculatorView,
   })),
 )
 
-const TinctureCalculatorView = lazy(() =>
+const TinctureCalculatorView = lazyWithRetry(() =>
   import('./components/tinctures/TinctureCalculatorView').then((mod) => ({
     default: mod.TinctureCalculatorView,
   })),
@@ -227,6 +228,7 @@ export function App() {
   useEffect(() => {
     if (!user || typeof window === 'undefined') return
     const timer = window.setTimeout(() => {
+      void import('./components/recipes/SmartImportModal')
       void import('./components/recipes/RecipeDetailView')
       void import('./components/pizza/PizzaCalculatorView')
       void import('./components/tinctures/TinctureCalculatorView')
